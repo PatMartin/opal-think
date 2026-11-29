@@ -38,7 +38,8 @@ def test_live_task_end_to_end(tmp_path) -> None:
     app = create_app(ThinkConfig(db_path=tmp_path / "t.db"))
     app.state.settings.store.set_many({"providers.ollama.base_url": BASE})
     with TestClient(app) as client:
-        assert client.get("/api/v1/health/ready").status_code == 200
+        models = client.get("/api/v1/model/").json()
+        assert any(m["id"] == f"ollama:{MODEL}" and m["available"] for m in models)
         created = client.post(
             "/api/v1/task/", json={"prompt": "Reply with exactly one word: pong", "model_id": f"ollama:{MODEL}"}
         )

@@ -1,6 +1,6 @@
-"""``/api/v1/config``: kernel ``config save|load|validate`` (v0.5.0). Portable
+"""``/api/v1/config``: kernel ``config save|load|validate`` (v0.6.0). Portable
 ``OpalConfigSnapshot`` envelopes carry flat setting-key overrides plus the declared
-resource sections (profiles/personas/models/engines); history, sessions, runtime state
+resource sections (profiles/models/engines); history, sessions, runtime state
 and secrets are never included. Loads are atomic full replacements under a mandatory
 ``If-Match`` revision; a failed validation or write leaves the live config intact.
 ``models``/``engines`` are declared sections think does not own: they must be arrays
@@ -12,7 +12,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import re
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -41,7 +40,6 @@ from opal_think.settings_registry import RevisionConflict, SettingsRegistry
 router = APIRouter(prefix="/api/v1/config", tags=["config"])
 
 MANAGED_SNAPSHOT_NAME = "opal-think.snapshot.json"
-_PERSONA_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]*$"
 
 
 def _managed_path(config) -> Path:
@@ -62,7 +60,6 @@ def _build_snapshot(registry: SettingsRegistry) -> ConfigSnapshot:
         settings=overrides,
         resources={
             "profiles": registry.store.list_profiles(),
-            "personas": registry.store.list_personas(),
             "models": [],
             "engines": [],
         },
@@ -149,30 +146,13 @@ def _validate_snapshot(
         elif (reason := registry.validate_value(key, value)) is not None:
             code = "unknown_setting" if reason == "unknown setting key" else "invalid_value"
             errors.append(_issue(code, f"settings.{key}", f"{reason}"))
-    personas = resources.get("personas", [])
     profiles = resources.get("profiles", [])
-    parsed: dict[str, Any] = {"settings": settings, "personas": [], "profiles": []}
-    for section in ("personas", "profiles", "models", "engines"):
+    parsed: dict[str, Any] = {"settings": settings, "profiles": []}
+    for section in ("profiles", "models", "engines"):
         items = resources.get(section, [])
         if not isinstance(items, list):
             errors.append(_issue("invalid_section", f"resources.{section}", "section must be an array"))
-    personas = personas if isinstance(personas, list) else []
     profiles = profiles if isinstance(profiles, list) else []
-    seen: set[str] = set()
-    for i, persona in enumerate(personas):
-        path = f"resources.personas[{i}]"
-        if not isinstance(persona, dict) or not persona.get("persona_id") or not isinstance(persona.get("persona_id"), str):
-            errors.append(_issue("invalid_resource", f"{path}.persona_id", "persona is missing required 'persona_id'"))
-            continue
-        pid = persona["persona_id"]
-        if pid in seen:
-            errors.append(_issue("duplicate_id", f"{path}.persona_id", f"duplicate persona id: {pid}"))
-        seen.add(pid)
-        if not re.match(_PERSONA_ID_PATTERN, pid):
-            errors.append(_issue("invalid_resource", f"{path}.persona_id", f"persona id {pid!r} violates the id pattern"))
-        if not persona.get("name"):
-            errors.append(_issue("invalid_resource", f"{path}.name", f"persona '{pid}' is missing required 'name'"))
-        parsed["personas"].append(persona)
     seen_ids: set[Any] = set()
     seen_names: set[str] = set()
     active = 0
@@ -288,7 +268,6 @@ def config_load(
     try:
         revision = registry.store.replace_portable_config_checked(
             settings=parsed["settings"],
-            personas=parsed["personas"],
             profiles=parsed["profiles"],
             expect_global=expected,
         )

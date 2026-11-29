@@ -1,4 +1,4 @@
-"""Pydantic models mirroring ``openapi/opal_think_v0.5.0.yaml`` component schemas.
+"""Pydantic models mirroring ``openapi/opal_think_v0.6.0.yaml`` component schemas.
 
 The OpenAPI contract is authoritative; these models implement it exactly:
 ``additionalProperties: false`` maps to ``extra="forbid"``, required fields are non-defaulted,
@@ -69,8 +69,9 @@ class TaskStatus(StrEnum):
 
 TERMINAL_TASK_STATUSES = {TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED, TaskStatus.TIMED_OUT}
 
-# Kernel ``OpalPersonaRef``: globally unique OPAL persona identifier.
-_PERSONA_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]*$"
+# Kernel ``OpalPersona``: plain persona selector string (v0.6.0 — no registry,
+# no record structure; interpretation is service-defined).
+_PERSONA_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]*$"
 
 
 class TaskCreate(BaseModel):
@@ -80,7 +81,7 @@ class TaskCreate(BaseModel):
 
     prompt: str = Field(min_length=1, max_length=32768)
     session_id: str | None = Field(default=None, min_length=1, max_length=128)
-    persona_id: str | None = Field(default=None, min_length=1, max_length=200, pattern=_PERSONA_ID_PATTERN)
+    persona: str | None = Field(default=None, min_length=1, max_length=200, pattern=_PERSONA_PATTERN)
     model_id: str | None = Field(default=None, min_length=1, max_length=200)
     context: dict[str, Any] | None = None
     max_steps: int | None = Field(default=None, ge=1, le=100)
@@ -112,19 +113,6 @@ class TaskFailure(BaseModel):
     message: str
 
 
-class TaskPersona(BaseModel):
-    """Resolved persona selection persisted at admission for inspection and
-    reproducibility: which persona ran, under which portable-config revision
-    (the ``"s<n>"`` ETag basis), and the binding snapshot that was applied.
-    Later persona or binding edits do not alter this record."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    persona_id: str
-    revision: int = Field(ge=0)
-    snapshot: dict[str, Any] = Field(default_factory=dict)
-
-
 class Task(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -133,7 +121,7 @@ class Task(BaseModel):
     prompt: str
     metadata: dict[str, Any] = Field(default_factory=dict)
     session_id: str | None
-    persona: TaskPersona | None = None
+    persona: str | None = None
     model_id: str
     max_steps: int = Field(ge=1)
     timeout_seconds: int = Field(ge=1)
@@ -153,7 +141,7 @@ class SessionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str | None = Field(default=None, min_length=1, max_length=200)
-    persona_id: str | None = Field(default=None, min_length=1, max_length=200, pattern=_PERSONA_ID_PATTERN)
+    persona: str | None = Field(default=None, min_length=1, max_length=200, pattern=_PERSONA_PATTERN)
 
 
 class Session(BaseModel):
@@ -161,7 +149,7 @@ class Session(BaseModel):
 
     id: str
     title: str | None
-    persona_id: str | None = None
+    persona: str | None = None
     created_at: datetime
     updated_at: datetime
     task_count: int = Field(ge=0)
@@ -202,25 +190,6 @@ class SettingUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     value: Any  # required; may still be JSON null
-
-
-class Health(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    status: Literal["ok", "degraded", "unavailable"]
-    ready: bool
-    models_available: int = Field(ge=0)
-    event: Literal["available", "degraded", "unavailable", "not_configured"]
-    active_tasks: int = Field(ge=0)
-    pending_restart_fields: list[str]
-
-
-class HealthProbe(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    status: Literal["ok", "degraded", "unavailable"]
-    ready: bool
-    details: dict[str, Any] | None = None
 
 
 class OpalValidationReport(BaseModel):
@@ -265,11 +234,11 @@ class ServiceLogTail(BaseModel):
     lines: list[str] = Field(default_factory=list)
 
 
-# -- configuration snapshots (kernel ``config_*`` path items, v0.5.0) ------------------------------------
+# -- configuration snapshots (kernel ``config_*`` path items, v0.6.0) ------------------------------------
 
 SNAPSHOT_FORMAT_VERSION = "1.0.0"
 SNAPSHOT_MODULE = "opal-think"
-SNAPSHOT_RESOURCE_SECTIONS = ("profiles", "personas", "models", "engines")
+SNAPSHOT_RESOURCE_SECTIONS = ("profiles", "models", "engines")
 
 
 class OpalValidationIssue(BaseModel):
@@ -342,7 +311,7 @@ class ConfigValidation(BaseModel):
     warnings: list[OpalValidationIssue] = Field(default_factory=list)
 
 
-# -- personas (v0.5.0; shared OPAL persona identifiers introduced by OPAL Say) ----------------------------
+# -- misc -------------------------------------------------------------------------------------------
 
 _T = TypeVar("_T")
 
@@ -356,50 +325,7 @@ def _reject_null(value: Any) -> Any:
 NonNull = Annotated[_T | None, BeforeValidator(_reject_null)]
 
 
-class PersonaCreate(BaseModel):
-    """Register a persona: a named assistant identity; ``voice_id`` binds an OPAL Say voice."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    persona_id: str = Field(min_length=1, max_length=200, pattern=_PERSONA_ID_PATTERN)
-    name: str = Field(min_length=1, max_length=200)
-    description: str | None = Field(default=None, max_length=1000)
-    voice_id: str | None = Field(default=None, min_length=1)
-    enabled: bool = True
-
-
-class PersonaUpdate(BaseModel):
-    """Partial persona update (contract ``minProperties: 1``). ``description`` and
-    ``voice_id`` accept explicit ``null`` to clear the field; ``name``/``enabled`` do not."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    name: NonNull[str] = Field(default=None, min_length=1, max_length=200)
-    description: str | None = Field(default=None, max_length=1000)
-    voice_id: str | None = Field(default=None, min_length=1)
-    enabled: NonNull[bool] = None
-
-    @model_validator(mode="after")
-    def _at_least_one(self) -> PersonaUpdate:
-        if not self.model_fields_set:
-            raise ValueError("at least one property is required")
-        return self
-
-
-class PersonaRead(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    persona_id: str
-    name: str
-    description: str | None = None
-    voice_id: str | None = None
-    enabled: bool
-    origin: Literal["local", "owner"] = "local"
-    created_at: datetime
-    updated_at: datetime
-
-
-# -- profiles (v0.5.0 kernel ``OpalProfile`` family: namespaced ``shared`` + ``modules``) --------------
+# -- profiles (v0.6.0 kernel ``OpalProfile`` family: namespaced ``shared`` + ``modules``) --------------
 #
 # A profile is a portable namespaced document: opaque string ``id``, required
 # ``shared`` and ``modules`` sections (empty objects valid). The opal-think

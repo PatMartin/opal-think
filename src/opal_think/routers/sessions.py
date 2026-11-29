@@ -24,7 +24,7 @@ def _session_payload(row: dict) -> Session:
     return Session(
         id=row["id"],
         title=row["title"],
-        persona_id=row.get("persona_id"),
+        persona=row.get("persona_id"),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         task_count=row["task_count"],
@@ -46,9 +46,9 @@ def add_session(
     store: ThinkStore = Depends(get_store),
     settings: SettingsRegistry = Depends(get_settings),
 ) -> Session:
-    if body.persona_id is not None and settings.store.get_persona(body.persona_id) is None:
-        raise OpalHTTPException(422, "invalid_persona", f"unknown persona: {body.persona_id}")
-    row = store.add_session(body.title, body.persona_id)
+    if body.persona is not None and settings.persona_binding(body.persona) is None:
+        raise OpalHTTPException(422, "invalid_persona", f"unsupported persona: {body.persona}")
+    row = store.add_session(body.title, body.persona)
     response.headers["Location"] = str(request.url_for("show_session", session_id=row["id"]))
     return _session_payload(row)
 

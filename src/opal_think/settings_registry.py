@@ -194,14 +194,6 @@ class RevisionConflict(Exception):
         self.actual = actual
 
 
-class PersonaExists(Exception):
-    """Persona create collided with an already-registered persona_id (409)."""
-
-
-class PersonaMissing(Exception):
-    """Persona addressed by a mutation is not registered (404)."""
-
-
 class ProfileExists(Exception):
     """Profile create/patch collided with an existing name or id, or the catalog is full (409)."""
 
@@ -219,10 +211,10 @@ class SettingsStore:
     """SQLite-backed portable-configuration store with a global revision and per-key revisions.
 
     Only setting *overrides* are persisted; defaults live in the registry. The ``personas``
-    table shares the same global revision: personas are part of the logical portable
-    configuration, so persona mutations bump it and accept the same ``"s<n>"`` ETags.
-    All writes take a short exclusive lock and a single transaction, so multi-key patches
-    and preconditioned persona mutations are atomic.
+    table is a legacy artifact: the v0.6.0 contract retired the persona registry, so no
+    code path writes it and it no longer participates in the portable configuration —
+    existing rows are simply preserved. All writes take a short exclusive lock and a
+    single transaction, so multi-key patches and preconditioned mutations are atomic.
     """
 
     def __init__(self, db_path: Path) -> None:
@@ -376,96 +368,14 @@ class SettingsStore:
         """Remove an override (restore default); returns the new global revision."""
         return self.reset_checked(key)
 
-    # -- personas (v0.5.0; share the global config revision) ---------------------------------------------
+    # -- personas (legacy table; v0.6.0 removed the persona registry) -----------------------------------
+    #
+    # The ``personas`` table is retained so existing user data survives the
+    # contract cutover, but no code path reads or writes it. Persona selection
+    # semantics now live entirely in the ``persona.<id>.*`` binding settings
+    # (kernel ``x-opal-persona`` v2.0).
 
-    @staticmethod
-    def _persona_row(row: sqlite3.Row | tuple | None) -> dict[str, Any] | None:
-        if row is None:
-            return None
-        data = dict(row)
-        data["enabled"] = bool(data["enabled"])
-        return data
-
-    def list_personas(self, enabled: bool | None = None) -> list[dict[str, Any]]:
-        """Complete bounded catalog ordered by persona_id; optional enabled filter."""
-        sql, params = "SELECT * FROM personas WHERE 1 = 1", []
-        if enabled is not None:
-            sql, params = "SELECT * FROM personas WHERE enabled = ?", [int(enabled)]
-        with self._connect() as conn:
-            conn.row_factory = sqlite3.Row
-            rows = conn.execute(sql + " ORDER BY persona_id", params).fetchall()
-        return [self._persona_row(r) for r in rows]
-
-    def get_persona(self, persona_id: str) -> dict[str, Any] | None:
-        with self._connect() as conn:
-            conn.row_factory = sqlite3.Row
-            return self._persona_row(
-                conn.execute("SELECT * FROM personas WHERE persona_id = ?", (persona_id,)).fetchone()
-            )
-
-    def insert_persona_checked(
-        self, persona: dict[str, Any], *, expect_global: int | None = None, max_count: int = 10_000
-    ) -> int:
-        """Insert a persona row; bumps the global revision. ``PersonaExists`` on
-        duplicate id or a full catalog; ``RevisionConflict`` on stale ETag."""
-
-        def write(conn: sqlite3.Connection) -> int:
-            if conn.execute("SELECT 1 FROM personas WHERE persona_id = ?", (persona["persona_id"],)).fetchone():
-                raise PersonaExists(persona["persona_id"])
-            if conn.execute("SELECT COUNT(*) FROM personas").fetchone()[0] >= max_count:
-                raise PersonaExists("persona catalog is full")
-            revision = self._bump(conn)
-            conn.execute(
-                "INSERT INTO personas (persona_id, name, description, voice_id, enabled, created_at, updated_at)"
-                " VALUES (?,?,?,?,?,?,?)",
-                (
-                    persona["persona_id"],
-                    persona["name"],
-                    persona.get("description"),
-                    persona.get("voice_id"),
-                    int(persona["enabled"]),
-                    persona["created_at"],
-                    persona["updated_at"],
-                ),
-            )
-            return revision
-
-        return self._checked_write(write, expect_global=expect_global)
-
-    def update_persona_checked(
-        self, persona_id: str, changes: dict[str, Any], *, expect_global: int | None = None
-    ) -> int:
-        """Apply a partial update; bumps the global revision. ``PersonaMissing`` on
-        unknown id; ``RevisionConflict`` on stale ETag."""
-
-        def write(conn: sqlite3.Connection) -> int:
-            if conn.execute("SELECT 1 FROM personas WHERE persona_id = ?", (persona_id,)).fetchone() is None:
-                raise PersonaMissing(persona_id)
-            revision = self._bump(conn)
-            if "enabled" in changes:
-                changes["enabled"] = int(changes["enabled"])
-            assignments = ", ".join(f"{field} = ?" for field in (*changes, "updated_at"))
-            conn.execute(
-                f"UPDATE personas SET {assignments} WHERE persona_id = ?",
-                [*changes.values(), _now(), persona_id],
-            )
-            return revision
-
-        return self._checked_write(write, expect_global=expect_global)
-
-    def delete_persona_checked(self, persona_id: str, *, expect_global: int | None = None) -> int:
-        """Delete a persona row; bumps the global revision. ``PersonaMissing`` on
-        unknown id; ``RevisionConflict`` on stale ETag."""
-
-        def write(conn: sqlite3.Connection) -> int:
-            cursor = conn.execute("DELETE FROM personas WHERE persona_id = ?", (persona_id,))
-            if cursor.rowcount == 0:
-                raise PersonaMissing(persona_id)
-            return self._bump(conn)
-
-        return self._checked_write(write, expect_global=expect_global)
-
-    # -- profiles (v0.5.0 kernel v3 namespaced profiles; share the global revision) ---------------------
+    # -- profiles (v0.6.0 kernel v3 namespaced profiles; share the global revision) ---------------------
     #
     # A profile is a portable namespaced document: opaque string ``id``, required
     # ``shared`` and ``modules`` maps (empty objects valid). Indexed fields are
@@ -484,7 +394,9 @@ class SettingsStore:
         record.pop("settings", None)
         modules = record.pop("modules", None)
         modules = dict(modules) if isinstance(modules, dict) else {}
-        for key in [k for k in record if k not in ("description", "created_at", "updated_at", "shared")]:
+        for key in [
+            k for k in record if k not in ("id", "name", "is_active", "description", "created_at", "updated_at", "shared")
+        ]:
             modules.setdefault(key, record.pop(key))
         record["modules"] = modules
         record.setdefault("shared", {})
@@ -664,19 +576,20 @@ class SettingsStore:
 
         return self._checked_write(write, expect_global=expect_global)
 
-    # -- wholesale portable-config replace (config load, v0.5.0) --------------------------------
+    # -- wholesale portable-config replace (config load, v0.6.0) --------------------------------
 
     def replace_portable_config_checked(
         self,
         *,
         settings: dict[str, Any],
-        personas: list[dict[str, Any]],
         profiles: list[dict[str, Any]],
         expect_global: int | None = None,
     ) -> int:
-        """Atomically replace the entire portable configuration — settings overrides,
-        personas, and profiles — in one transaction; bumps the global revision once.
+        """Atomically replace the entire portable configuration — settings overrides
+        and profiles — in one transaction; bumps the global revision once.
         The caller has already validated the bundle; absent collections mean empty.
+        The legacy ``personas`` table is untouched: persona records are no longer
+        portable configuration (v0.6.0) but existing rows are preserved.
         ``RevisionConflict`` on stale ETag."""
 
         def write(conn: sqlite3.Connection) -> int:
@@ -687,22 +600,6 @@ class SettingsStore:
                 conn.execute(
                     "INSERT INTO settings (key, value, revision, updated_at) VALUES (?,?,?,?)",
                     (key, json.dumps(value), revision, now),
-                )
-            conn.execute("DELETE FROM personas")
-            for p in personas:
-                conn.execute(
-                    "INSERT INTO personas (persona_id, name, description, voice_id, enabled, origin,"
-                    " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
-                    (
-                        p["persona_id"],
-                        p["name"],
-                        p.get("description"),
-                        p.get("voice_id"),
-                        int(bool(p.get("enabled", True))),
-                        p.get("origin", "local"),
-                        p.get("created_at") or now,
-                        p.get("updated_at") or now,
-                    ),
                 )
             conn.execute("DELETE FROM profiles")
             for p in profiles:
@@ -773,6 +670,15 @@ class SettingsRegistry:
         if definition is None:
             return "unknown setting key"
         return definition.check(value)
+
+    def persona_binding(self, persona: str) -> dict[str, Any] | None:
+        """Think's persona interpretation (kernel ``x-opal-persona`` v2.0): the
+        ``persona.<id>.*`` binding settings. ``None`` when no binding is
+        configured — the value is then unsupported and refused 422 on use."""
+        binding = {field: self.get(f"persona.{persona}.{field}")["value"] for field in _PERSONA_FIELD_DEFS}
+        if all(v in (None, {}) for v in binding.values()):
+            return None
+        return binding
 
     def etag_collection(self) -> str:
         return f'"s{self.store.global_revision()}"'

@@ -5,8 +5,8 @@ Requires OPAL_THINK_BROWSER=1 and a working Playwright install with chromium:
     OPAL_THINK_BROWSER=1 pytest tests/browser/test_spa_smoke.py -v
 
 Runs the real FastAPI app on an ephemeral port (fake provider enabled) and
-drives the actual SPA: health banner, model list + detail, ask -> stream ->
-answer, task list + detail, session/settings/persona lifecycles (including the
+drives the actual SPA: model list + detail, ask -> stream -> answer, task
+list + detail, session/settings/profile/config lifecycles (including the
 ETag/If-Match write paths and JS prompt()/confirm() dialogs), bearer-token
 propagation, and that HTML/JS payloads in prompts and model replies render
 inert (text, never executed). External dependency: never counted unless the
@@ -81,7 +81,7 @@ def _view(pg, name: str) -> None:
 def _dialogs(pg, *answers):
     """Accept JS prompt()/confirm() dialogs in order, answering each with the next value.
 
-    Persona/session/settings mutations are dialog-driven; this plays back scripted
+    Session/settings/profile mutations are dialog-driven; this plays back scripted
     answers ("" = confirm OK or empty prompt reply) and removes the listener after.
     """
     it = iter(answers)
@@ -98,7 +98,9 @@ def _dialogs(pg, *answers):
 
 def test_spa_loads_without_js_errors(page) -> None:
     assert not page.errors, f"page errors: {page.errors[:3]}"
-    assert page.locator("#health-banner").inner_text() != ""
+    # v0.6.0: the personas nav entry and view are retired
+    assert page.locator("button[data-view='personas']").count() == 0
+    assert page.locator("button[data-view='profiles']").count() == 1
 
 
 def test_models_table_populates(page) -> None:
@@ -199,25 +201,6 @@ def test_ask_model_select_populated(page) -> None:
     assert "fake:echo" in options and "fake:script" in options
 
 
-def test_persona_lifecycle(page) -> None:
-    _view(page, "personas")
-    page.wait_for_selector("#personas-table tbody", timeout=15000)
-    with _dialogs(page, "amy", "Amy", "", "demo persona"):  # id, name, voice, description
-        page.click("#persona-new")
-        page.wait_for_selector("#personas-table tbody tr:has-text('amy')", timeout=15000)
-    row = page.locator("#personas-table tbody tr", has_text="amy")
-    assert row.count() == 1
-    row.locator("button", has_text="Validate").click()
-    page.wait_for_function(
-        "() => document.getElementById('persona-detail').innerText.toLowerCase().includes('valid')",
-        timeout=15000,
-    )
-    with _dialogs(page, ""):  # confirm() -> remove
-        row.locator("button", has_text="Remove").click()
-        page.wait_for_timeout(2000)
-    assert page.locator("#personas-table tbody tr", has_text="amy").count() == 0
-
-
 def test_profile_lifecycle(page) -> None:
     """Profiles view: create (dialog-driven), activate exclusivity, remove."""
     _view(page, "profiles")
@@ -259,11 +242,6 @@ def test_service_view_renders(page) -> None:
         "() => document.getElementById('service-log').innerText.length > 0",
         timeout=15000,
     )
-
-
-def test_health_banner_shows_status(page) -> None:
-    banner = page.locator("#health-banner").inner_text().lower()
-    assert "ok" in banner or "ready" in banner or "model" in banner
 
 
 def test_auth_token_sent_as_bearer(page) -> None:

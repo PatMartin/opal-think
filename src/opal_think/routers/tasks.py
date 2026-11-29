@@ -64,13 +64,18 @@ def _snapshot_frame(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _to_task(row: dict[str, Any]) -> Task:
+    # Wire ``Task.persona`` is the plain selector string; rows admitted before
+    # v0.6.0 may still carry the internal record {persona_id, revision, snapshot}.
+    persona = row.get("persona")
+    if isinstance(persona, dict):
+        persona = persona.get("persona_id")
     return Task(
         id=row["id"],
         status=row["status"],
         prompt=row["prompt"],
         metadata=row.get("metadata") or {},
         session_id=row["session_id"],
-        persona=row.get("persona"),
+        persona=persona,
         model_id=row["model_id"],
         max_steps=row["max_steps"],
         timeout_seconds=row["timeout_seconds"],
@@ -114,10 +119,10 @@ async def create_task(
         if session_row is None:
             raise OpalHTTPException(404, "not_found", f"session not found: {body.session_id}")
     # Persona selection: the explicit task field wins; the session's default
-    # persona applies when the task omits one. Unknown/disabled personas are
+    # persona applies when the task omits one. Unsupported persona values are
     # refused before any provider access (kernel x-opal-persona).
-    persona_id = body.persona_id or (session_row or {}).get("persona_id")
-    persona = engine.resolve_persona(persona_id) if persona_id else None
+    persona_selector = body.persona or (session_row or {}).get("persona_id")
+    persona = engine.resolve_persona(persona_selector) if persona_selector else None
     depth = engine.causation_depth(ctx.causation_id)
     if depth > engine.setting("task.max_causation_depth"):
         raise OpalHTTPException(

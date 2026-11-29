@@ -1,4 +1,4 @@
-"""Profile endpoints (``/api/v1/profile`` family, v0.5.0 kernel v3 namespaced profiles).
+"""Profile endpoints (``/api/v1/profile`` family, v0.6.0 kernel v3 namespaced profiles).
 
 A profile is a portable namespaced document: opaque string ``id``, required ``shared``
 and ``modules`` maps (empty objects valid). This service is the suite's authoritative
@@ -6,7 +6,7 @@ profile registry; foreign module compartments are stored and returned verbatim. 
 opal-think compartment is a closed empty schema, so activating a profile is only a
 local selection change — it no longer applies a settings preset.
 
-Profiles share the portable-configuration revision with settings and personas
+Profiles share the portable-configuration revision with settings
 (``"s<n>"``): GET returns the complete bounded collection, and every mutation
 requires If-Match (428 missing, 422 malformed, 412 stale). At most one profile is
 active; zero is legal.

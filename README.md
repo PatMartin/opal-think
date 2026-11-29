@@ -6,7 +6,7 @@ may act on the world **only** through registered OPAL-EVENT actions — never by
 executing model-generated shell/URL/Python directly. REST is the sole implementation
 surface; the Typer CLI and single-file SPA communicate over HTTP only.
 
-- Contract: `openapi/opal_think_v1.7.1.yaml` (vendored byte-identical at `src/opal_think/contract/`)
+- Contract: `openapi/opal_think_v0.6.0.yaml` (vendored byte-identical at `src/opal_think/contract/`)
 - Stack: FastAPI · Pydantic v2 · Typer · HTTPX · stdlib SQLite under `var/` · asyncio engine
 
 ## Quick start
@@ -14,41 +14,37 @@ surface; the Typer CLI and single-file SPA communicate over HTTP only.
 ```bash
 uv sync
 opal-think-svc                     # serves :18100 + SPA at /
-opal think info health
+opal think model list
 opal think ask "what is 2+2"
 ```
 
 `providers.ollama.enabled` defaults true at `http://127.0.0.1:11434` (retarget via
 `opal think config setting set providers.ollama.base_url '"http://HOST:11434"'`). With no
-reachable provider, readiness honestly returns 503. To run the service detached,
+reachable provider, task admission honestly returns 503. To run the service detached,
 `opal think service start|log|stop` manages a background process under `logs/`.
 
-## REST → CLI → SPA parity (all 44 contract operations)
+## REST → CLI → SPA parity (all 27 contract operations)
 
 | REST | CLI | SPA |
 |---|---|---|
-| POST /task/ | `task create`, `ask`, `chat` | Ask form |
+| POST /task/ | `task add`, `ask`, `chat` | Ask form |
 | GET /task/ | `task list` | Tasks view + status filter |
 | GET /task/{id} | `task show` | Task detail |
 | GET /task/{id}/stream | `task watch`, `ask`/`chat` | fetch-SSE live output |
 | POST /task/{id}/cancel | `task cancel` | — (button pending) |
 | POST·GET·GET·DELETE /session | `session add/list/show/remove` | Sessions view |
 | GET /model/·/model/{id} | `model list/show` | Models view |
-| GET·POST /persona/, GET·PATCH·DELETE /persona/{id}, POST /persona/{id}/validate | `config persona list/add/show/update/remove/validate` | Personas view |
-| GET·PATCH /setting/, GET·PUT·DELETE /setting/{key} | `config setting list/update/show/set/remove` | Settings view |
-| GET·POST /profile/, GET·PATCH·DELETE /profile/{id}, POST /profile/{id}/activate | `config profile list/add/show/update/remove/activate` | Profiles view |
-| GET /backup/export, POST /backup/validate·/backup/import | `backup export/validate/import` | Backup view |
-| GET /backup/list, POST /backup/create, GET /backup/download/{f}, POST /backup/restore/{f}, DELETE /backup/{f} | `backup list/create/download/restore/remove` | Backup view |
+| GET /config/setting/, GET·PUT·DELETE /config/setting/{key} | `config setting list/show/set/remove` | Settings view |
+| POST /config/save·/config/load·/config/validate | `config save/load/validate` | Config view |
+| GET·POST /profile/, GET·PATCH·DELETE /profile/{id}, POST /profile/{id}/activate | `profile list/add/show/update/remove/activate` | Profiles view |
 | POST /service/start·/service/stop, GET /service/log | `service start/stop/log` | Service view |
-| GET /health/·live·ready | `info health`, `info live`, `info ready` | Status banner |
-| GET /info/·/info/ping | `info version`, `info ping` | — |
 
 ## Semantics
 
 - **Admission**: 202 + `Location`; Idempotency-Key replay/conflict resolves from
   durable state *before* any provider access (a retry succeeds with every
   provider down); session-busy 409; `task.max_concurrent` 429; causation-depth
-  cap 422; unknown session 404; unknown/disabled persona 422; no model 503.
+  cap 422; unknown session 404; unsupported persona 422; no model 503.
 - **Action permissions**: model-only unless `event.action_allowlist` lists the
   permitted EVENT action ids; the allowlist filters both tool advertisement and
   execution-time validation, intersected with what the EVENT credential may see.
@@ -65,14 +61,13 @@ reachable provider, readiness honestly returns 503. To run the service detached,
   operation exists; the receipt stays retrievable via `GET
   /api/v1/execution/{id}` and the step notes the status honestly. Restart reaps
   the task but keeps the receipt and reports it.
-- **Personas**: `TaskCreate.persona_id` selects a registered persona, else the
-  session's default (`SessionCreate.persona_id`). Per-field precedence follows
-  kernel `x-opal-persona`: request field > persona binding > profile > service
-  default. Think's bindings are the service-local settings
-  `persona.<id>.model_id` / `.instructions` / `.generation`
-  (`{max_steps, timeout_seconds}`); `voice_id` remains the Say binding. The
-  resolved `{persona_id, revision, snapshot}` persists on the task as
-  `Task.persona` — history shows exactly which binding ran even after edits.
+- **Persona selectors**: `TaskCreate.persona` is a plain selector string (kernel
+  `x-opal-persona` v2.0 — no registry); a task without one inherits the session's
+  `SessionCreate.persona`. Think's interpretation is the service-local binding
+  settings `persona.<id>.model_id` / `.instructions` / `.generation`
+  (`{max_steps, timeout_seconds}`); a selector with no configured binding is
+  refused 422 `invalid_persona`. Per-field precedence: request field > persona
+  binding > profile > service default. `Task.persona` reports the selector.
 - **SSE**: `task.started/progress/output/action/completed/failed/cancelled/timed_out`
   frames `{task_id,timestamp,type,data}`; live frames drop under backpressure
   (no replay), but terminal frames and the stream close are *reserved* — a
@@ -108,7 +103,7 @@ simulated vs real-model runs distinctly with model/endpoint/git provenance.
 
 | Surface | Deterministic | Live |
 |---|---|---|
-| REST (all ops), CLI, SPA | ✅ 149 tests | smoke-verified |
+| REST (all ops), CLI, SPA | ✅ 359 tests | smoke-verified |
 | Ollama | ✅ mocked transport | ✅ verified vs 192.168.1.88 (`OPAL_THINK_LIVE_OLLAMA` gated tests) |
 | OpenAI | ✅ mocked transport | ⚠️ opt-in smoke only (`OPAL_THINK_LIVE_*`); no credentials in CI |
 | EVENT | ✅ `FakeEventClient` + `mock_http_event` | ✅ real EVENT 1.7.1 booted locally by `tests/integration/test_local_event_boundary.py` (execute-scoped named principal); model simulated |
@@ -121,7 +116,7 @@ data access. Deployment notes:
 - **Bearer auth**: on deployments with REST auth enabled, set the token via the
   **API token** header button (or the first 401 will prompt for it). The token is kept in
   `sessionStorage` — tab-scoped, never written to localStorage, never placed in URLs.
-- **Streaming**: `GET /tasks/{id}/stream` is consumed through a fetch-based SSE reader
+- **Streaming**: `GET /task/{id}/stream` is consumed through a fetch-based SSE reader
   (native `EventSource` cannot send `Authorization` headers); disconnects reconcile to a
   final REST snapshot.
 - **CSRF**: bearer tokens are not ambient credentials — browsers do not attach them

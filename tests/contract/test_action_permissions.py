@@ -181,15 +181,15 @@ def test_event_down_with_allowlist_degrades_observably(task_client: TestClient) 
 
 
 def test_allowlist_setting_validation(task_client: TestClient) -> None:
-    etag = task_client.get("/api/v1/setting/event.action_allowlist").headers["ETag"]
-    assert task_client.get("/api/v1/setting/event.action_allowlist").json()["value"] is None
+    etag = task_client.get("/api/v1/config/setting/event.action_allowlist").headers["ETag"]
+    assert task_client.get("/api/v1/config/setting/event.action_allowlist").json()["value"] is None
     bad = task_client.put(
-        "/api/v1/setting/event.action_allowlist", json={"value": "gpu_diagnostics"}, headers={"If-Match": etag}
+        "/api/v1/config/setting/event.action_allowlist", json={"value": "gpu_diagnostics"}, headers={"If-Match": etag}
     )
     assert bad.status_code == 422 and bad.json()["error"]["code"] == "invalid_settings"
-    etag = task_client.get("/api/v1/setting/event.action_allowlist").headers["ETag"]
+    etag = task_client.get("/api/v1/config/setting/event.action_allowlist").headers["ETag"]
     ok = task_client.put(
-        "/api/v1/setting/event.action_allowlist",
+        "/api/v1/config/setting/event.action_allowlist",
         json={"value": ["gpu_diagnostics"]},
         headers={"If-Match": etag},
     )

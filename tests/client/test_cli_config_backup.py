@@ -69,8 +69,8 @@ def test_setting_set(api) -> None:
     for key, value in (("task.max_concurrent", "6"), ("task.retention_days", "10")):
         result = runner.invoke(cli_main.think_app, ["config", "setting", "set", key, value])
         assert result.exit_code == 0, result.output
-    assert api.get("/api/v1/setting/task.max_concurrent").json()["value"] == 6
-    assert api.get("/api/v1/setting/task.retention_days").json()["value"] == 10
+    assert api.get("/api/v1/config/setting/task.max_concurrent").json()["value"] == 6
+    assert api.get("/api/v1/config/setting/task.retention_days").json()["value"] == 10
 
 
 def test_config_save_and_validate(api, tmp_path) -> None:
@@ -90,8 +90,8 @@ def test_config_save_and_validate(api, tmp_path) -> None:
 def test_config_managed_round_trip(api) -> None:
     result = runner.invoke(cli_main.think_app, ["config", "save"])
     assert result.exit_code == 0, result.output
-    assert api.get("/api/v1/setting/task.retention_days").json()["is_default"] is True
+    assert api.get("/api/v1/config/setting/task.retention_days").json()["is_default"] is True
     runner.invoke(cli_main.think_app, ["config", "setting", "set", "task.retention_days", "10"])
     result = runner.invoke(cli_main.think_app, ["config", "load"])
     assert result.exit_code == 0, result.output
-    assert api.get("/api/v1/setting/task.retention_days").json()["is_default"] is True
+    assert api.get("/api/v1/config/setting/task.retention_days").json()["is_default"] is True

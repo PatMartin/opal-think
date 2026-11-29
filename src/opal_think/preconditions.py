@@ -1,6 +1,6 @@
 """Shared If-Match precondition handling for configuration mutations.
 
-Every mutation of the logical portable configuration (settings, personas) requires a
+Every mutation of the logical portable configuration (settings, profiles) requires a
 strong If-Match header: missing -> 428, malformed -> 422, stale -> 412. The revision
 comparison itself happens inside the store's write transaction.
 """

@@ -212,33 +212,24 @@ class TaskEngine:
         parent = self._store.get_task(causation_id)
         return int(parent["causation_depth"]) + 1 if parent else 1
 
-    def resolve_persona(self, persona_id: str) -> dict[str, Any]:
-        """Resolve a selected persona to its record + Think binding snapshot.
+    def resolve_persona(self, persona: str) -> dict[str, Any]:
+        """Resolve a persona selector to Think's binding snapshot.
 
-        Kernel ``x-opal-persona``: a request referencing an unknown persona is
-        refused 422; a disabled persona is refused 422/409 on use while its
-        record stays readable. The Think binding (model/instructions/generation)
-        lives in this service's local ``persona.<id>.*`` settings; ``voice_id``
-        is the Say binding, recorded for consumers (Think never speaks).
-        Returns ``{persona_id, revision, snapshot}`` — the snapshot plus the
-        global config revision persist on the task for inspection and replay.
+        Kernel ``x-opal-persona`` v2.0: persona is a plain string; interpretation
+        is service-defined and unsupported values may be refused 422. Think's
+        interpretation is the ``persona.<id>.*`` binding settings (model /
+        instructions / generation); a value with no configured binding is
+        unsupported. Returns ``{persona_id, revision, snapshot}`` — the internal
+        record persisted on the task for inspection and replay (the wire
+        ``Task.persona`` carries only the selector string).
         """
-        record = self._settings.store.get_persona(persona_id)
-        if record is None:
-            raise OpalHTTPException(422, "invalid_persona", f"unknown persona: {persona_id}")
-        if not record["enabled"]:
-            raise OpalHTTPException(422, "persona_disabled", f"persona is disabled: {persona_id}")
+        binding = self._settings.persona_binding(persona)
+        if binding is None:
+            raise OpalHTTPException(422, "invalid_persona", f"unsupported persona: {persona}")
         return {
-            "persona_id": persona_id,
+            "persona_id": persona,
             "revision": self._settings.store.global_revision(),
-            "snapshot": {
-                "name": record["name"],
-                "voice_id": record["voice_id"],
-                "origin": record["origin"],
-                "model_id": self.setting(f"persona.{persona_id}.model_id"),
-                "instructions": self.setting(f"persona.{persona_id}.instructions"),
-                "generation": self.setting(f"persona.{persona_id}.generation") or {},
-            },
+            "snapshot": binding,
         }
 
     @staticmethod
@@ -876,8 +867,9 @@ class TaskEngine:
         messages: list[dict[str, Any]] = [{"role": "system", "content": _SYSTEM_PROMPT}]
         snapshot = ((row.get("persona") or {}).get("snapshot") or {})
         if instructions := snapshot.get("instructions"):
+            persona = (row.get("persona") or {}).get("persona_id") or "?"
             messages.append(
-                {"role": "system", "content": f"Persona ({snapshot.get('name')}) instructions: {instructions}"}
+                {"role": "system", "content": f"Persona ({persona}) instructions: {instructions}"}
             )
         if row.get("context"):
             context_json = json.dumps(row["context"], default=str)

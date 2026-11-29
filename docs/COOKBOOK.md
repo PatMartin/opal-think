@@ -166,15 +166,14 @@ opal think model show ollama:llama3.2
 opal think ask --model ollama:llama3.2 'Explain CAP theorem in five bullets.'
 ```
 
-### 15. Validate readiness before routing user traffic
+### 15. Check the service is usable before routing user traffic
 
-Use liveness to see if the process is up and readiness to see whether useful
-model work can be accepted.
+v0.6.0 retired the health endpoints; the honest check is whether the model
+catalog answers and is non-empty.
 
 ```bash
 # Copy
-opal think info live
-opal think info ready
+opal think model list        # service serving + at least one available model
 ```
 
 ### 16. Temporarily tune a guarded task budget
@@ -195,7 +194,7 @@ opal think config setting remove task.default_max_steps
 # Copy
 opal think config setting set providers.ollama.base_url '"http://127.0.0.1:11434"'
 opal think config setting set providers.ollama.enabled true
-opal think info ready
+opal think model list
 ```
 
 ### 18. Run a strict bounded answer for a latency-sensitive workflow

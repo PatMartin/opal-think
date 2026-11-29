@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: OPAL Think API
-  version: '0.5.0'
+  version: '0.6.0'
   description: |
     OPAL-THINK is a model-neutral, guarded reasoning service. The OpenAPI contract is authoritative; CLI and SPA only call REST.
 
@@ -46,10 +46,6 @@ tags:
   description: Optional persistent conversational context.
 - name: models
   description: Read-only model discovery.
-- name: health
-  description: Health, liveness, and readiness.
-- name: persona
-  description: Manage named persona identities adopting the shared OPAL persona identifiers introduced by OPAL Say v1.6.0.
 - name: service
   description: Service process lifecycle (start, stop, log tail).
 - name: profiles
@@ -516,9 +512,9 @@ paths:
     $ref: './shared/opal_kernel.yaml#/components/pathItems/profile_item'
   /api/v1/profile/{profile_id}/activate:
     $ref: './shared/opal_kernel.yaml#/components/pathItems/profile_activate'
-  /api/v1/setting/:
+  /api/v1/config/setting/:
     $ref: './shared/opal_kernel.yaml#/components/pathItems/settings_collection'
-  /api/v1/setting/{key}:
+  /api/v1/config/setting/{key}:
     $ref: './shared/opal_kernel.yaml#/components/pathItems/settings_key'
   /api/v1/config/save:
     $ref: './shared/opal_kernel.yaml#/components/pathItems/config_save'
@@ -526,30 +522,16 @@ paths:
     $ref: './shared/opal_kernel.yaml#/components/pathItems/config_load'
   /api/v1/config/validate:
     $ref: './shared/opal_kernel.yaml#/components/pathItems/config_validate'
-  /api/v1/health/:
-    $ref: './shared/opal_kernel.yaml#/components/pathItems/health'
-  /api/v1/health/live:
-    $ref: './shared/opal_kernel.yaml#/components/pathItems/health_live'
-  /api/v1/health/ready:
-    $ref: './shared/opal_kernel.yaml#/components/pathItems/health_ready'
   /api/v1/service/start:
     $ref: './shared/opal_kernel.yaml#/components/pathItems/service_start'
   /api/v1/service/stop:
     $ref: './shared/opal_kernel.yaml#/components/pathItems/service_stop'
   /api/v1/service/log:
     $ref: './shared/opal_kernel.yaml#/components/pathItems/service_log'
-  /api/v1/persona/:
-    $ref: './shared/opal_kernel.yaml#/components/pathItems/persona_collection'
-  /api/v1/persona/{persona_id}/validate:
-    $ref: './shared/opal_kernel.yaml#/components/pathItems/persona_validate'
-  /api/v1/persona/{persona_id}:
-    $ref: './shared/opal_kernel.yaml#/components/pathItems/persona_item'
 components:
   securitySchemes:
     BearerAuth: {$ref: './shared/opal_kernel.yaml#/components/securitySchemes/BearerAuth'}
   parameters:
-    PersonaId:
-      $ref: './shared/opal_kernel.yaml#/components/parameters/OpalPersonaIdParameter'
     TaskId:
       name: task_id
       in: path
@@ -606,8 +588,8 @@ components:
           description: Optional existing managed Session ID. Omit for a stateless task.
           minLength: 1
           maxLength: 128
-        persona_id:
-          $ref: './shared/opal_kernel.yaml#/components/schemas/OpalPersonaRef'
+        persona:
+          $ref: './shared/opal_kernel.yaml#/components/schemas/OpalPersona'
         model_id:
           type: string
           description: Optional model override; omit to use configured default.
@@ -642,14 +624,14 @@ components:
       - prompt
       description: >-
         Universal entry point for ask, chat, autonomous tasks and EVENT-triggered
-        work. Omission of session_id does not create a session. `persona_id`
-        selects a registered OPAL persona: its service-local bindings
-        (persona.<id>.model_id / .instructions / .generation) supply per-field
-        defaults below any explicit request fields (kernel precedence: request >
-        persona binding > selected profile's module override > selected profile's
-        shared value > service default), and override the session's
-        default persona. Referencing an unknown persona returns 422
-        invalid_persona; a disabled persona returns 422 persona_disabled.
+        work. Omission of session_id does not create a session. `persona` is a
+        plain string selector: the service applies any persona-specific
+        behavior it defines for the value (for example model or instruction
+        defaults) below explicit request fields and above profile-supplied
+        values (request > persona > selected profile's module override >
+        selected profile's shared value > service default), and it overrides
+        the session's default persona. The service may reject a persona value
+        it does not support with 422.
     TaskStep:
       type: object
       additionalProperties: false
@@ -732,8 +714,9 @@ components:
           - 'null'
         persona:
           oneOf:
-          - $ref: '#/components/schemas/TaskPersona'
+          - $ref: './shared/opal_kernel.yaml#/components/schemas/OpalPersona'
           - type: 'null'
+          description: Persona string the task was admitted under; null when unset.
         model_id:
           type: string
           description: Resolved model ID actually used.
@@ -792,30 +775,6 @@ components:
       - created_at
       - started_at
       - finished_at
-    TaskPersona:
-      type: object
-      additionalProperties: false
-      properties:
-        persona_id:
-          $ref: './shared/opal_kernel.yaml#/components/schemas/OpalPersonaRef'
-        revision:
-          type: integer
-          minimum: 0
-          description: Global portable-config revision at admission (the "s<n>" behind settings/persona ETags).
-        snapshot:
-          type: object
-          additionalProperties: true
-          description: >-
-            Resolved persona at admission: name, voice_id (the Say binding),
-            origin, and the service-local persona.<id>.* bindings (model_id,
-            instructions, generation) that were applied. Historical tasks keep
-            the snapshot they ran under; later persona or binding edits do not
-            alter this record.
-      required:
-      - persona_id
-      - revision
-      - snapshot
-      description: Resolved persona selection persisted on the task for inspection and reproducibility.
     TaskFailure:
       type: object
       additionalProperties: false
@@ -842,13 +801,13 @@ components:
           description: Optional human-readable label.
           minLength: 1
           maxLength: 200
-        persona_id:
-          $ref: './shared/opal_kernel.yaml#/components/schemas/OpalPersonaRef'
+        persona:
+          $ref: './shared/opal_kernel.yaml#/components/schemas/OpalPersona'
       description: >-
         Create an optional conversation context; does not start a task.
-        `persona_id` sets the session's default persona: tasks created in this
-        session that omit their own persona_id resolve it instead. Referencing
-        an unknown persona returns 422 invalid_persona.
+        `persona` sets the session's default persona string: tasks created in
+        this session that omit their own persona resolve it instead. The
+        service may reject a persona value it does not support with 422.
     Session:
       type: object
       additionalProperties: false
@@ -859,10 +818,10 @@ components:
           type:
           - string
           - 'null'
-        persona_id:
-          type:
-          - string
-          - 'null'
+        persona:
+          oneOf:
+          - $ref: './shared/opal_kernel.yaml#/components/schemas/OpalPersona'
+          - type: 'null'
           description: Default persona for tasks in this session; null when unset.
         created_at:
           type: string
@@ -876,7 +835,7 @@ components:
       required:
       - id
       - title
-      - persona_id
+      - persona
       - created_at
       - updated_at
       - task_count
@@ -1001,13 +960,6 @@ x-opal-context-standard:
     stale_status: 412
   streaming: Include HTTP context headers before bytes; after headers are sent, failures are represented
     by transport-specific terminal events or stream termination; no invented resumability.
-x-opal-health-details:
-  version: '1.0'
-  description: >-
-    Module-defined members of OpalHealthReport.details. Think declares no
-    health-specific diagnostics today; `details` may still carry
-    implementation-defined members that consumers must treat as optional.
-  members: {}
 x-opal-snapshot:
   version: '1.0'
   module: opal-think
@@ -1015,7 +967,6 @@ x-opal-snapshot:
   - '1.0.0'
   resources:
   - profiles
-  - personas
   - models
   - engines
   description: >-
@@ -1024,4 +975,4 @@ x-opal-snapshot:
     `OpalConfigSnapshot` envelope and the declared `module` identity and resource
     sections; wrong-module, unsupported-version, and unknown-section snapshots are
     rejected. Snapshots carry persistent desired configuration only:
-    profiles, personas, models, engines; never runtime history, sessions, streams, binaries, or secrets.
+    profiles, models, engines; never runtime history, sessions, streams, binaries, or secrets.

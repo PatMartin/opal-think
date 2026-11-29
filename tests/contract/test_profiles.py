@@ -1,10 +1,10 @@
-"""Contract tests: /api/v1/profile CRUD + activate, v0.5.0 kernel v3 namespaced profiles.
+"""Contract tests: /api/v1/profile CRUD + activate, v0.6.0 kernel v3 namespaced profiles.
 
 Profiles are portable namespaced documents (opaque string ``id``, required ``shared``
 and ``modules`` maps). The opal-think compartment is a closed empty schema, so
 activation is a local selection change only. Foreign module compartments are stored
 and returned verbatim on create/read; patches may only target ``opal-think``.
-Profiles share the portable-configuration revision with settings and personas
+Profiles share the portable-configuration revision with settings
 ("s<n>"). At most one profile is active; the active profile cannot be deleted.
 """
 
@@ -40,7 +40,7 @@ def _create(client: TestClient, **overrides) -> object:
 
 
 def _setting(client: TestClient, key: str):
-    return client.get(f"/api/v1/setting/{key}").json()["value"]
+    return client.get(f"/api/v1/config/setting/{key}").json()["value"]
 
 
 def test_list_profiles_empty(client: TestClient) -> None:
@@ -60,7 +60,7 @@ def test_create_profile(client: TestClient) -> None:
     assert body["shared"] == {} and body["modules"] == {"opal-say": {"voice_id": "en-gb-alan-low"}}
     assert body["created_at"] and body["updated_at"]
     # the mutation bumped the shared configuration revision
-    assert client.get("/api/v1/setting/").headers["ETag"] != '"s0"'
+    assert client.get("/api/v1/config/setting/").headers["ETag"] != '"s0"'
 
 
 def test_create_profile_client_id_preserved(client: TestClient) -> None:
@@ -166,12 +166,12 @@ def test_patch_profile_preconditions_and_conflicts(client: TestClient) -> None:
 def test_activate_profile_is_selection_only(client: TestClient) -> None:
     first = _create(client).json()["id"]
     second = _create(client, name="lean").json()["id"]
-    before = client.get("/api/v1/setting/").json()
+    before = client.get("/api/v1/config/setting/").json()
     response = client.post(f"/api/v1/profile/{first}/activate", headers={"If-Match": _config_etag(client)})
     assert response.status_code == 200
     assert response.json()["is_active"] is True
     # empty opal-think compartment: activation changes no live settings
-    assert client.get("/api/v1/setting/").json() == before
+    assert client.get("/api/v1/config/setting/").json() == before
     assert client.post(
         f"/api/v1/profile/{second}/activate", headers={"If-Match": _config_etag(client)}
     ).status_code == 200
@@ -220,9 +220,9 @@ def test_settings_mutation_invalidates_profile_etag(client: TestClient) -> None:
     """Shared revision: a settings write stales a profile If-Match (and vice versa)."""
     profile_id = _create(client).json()["id"]
     profile_etag = client.get(f"/api/v1/profile/{profile_id}").headers["ETag"]
-    key_etag = client.get("/api/v1/setting/task.max_concurrent").headers["ETag"]
+    key_etag = client.get("/api/v1/config/setting/task.max_concurrent").headers["ETag"]
     assert client.put(
-        "/api/v1/setting/task.max_concurrent", json={"value": 8}, headers={"If-Match": key_etag}
+        "/api/v1/config/setting/task.max_concurrent", json={"value": 8}, headers={"If-Match": key_etag}
     ).status_code == 200
     assert (
         client.patch(f"/api/v1/profile/{profile_id}", json={"description": "stale"}, headers={"If-Match": profile_etag})

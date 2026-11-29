@@ -1,4 +1,4 @@
-"""Settings endpoints (``/api/v1/setting/`` and ``/api/v1/setting/{key}``).
+"""Settings endpoints (``/api/v1/config/setting/`` and ``/api/v1/config/setting/{key}``).
 
 Portable settings with strong ETags. Collection GET uses the global revision ETag
 (``"s<n>"``); single-key GET/PUT/DELETE use the per-key revision ETag (``"k<n>"``).
@@ -20,7 +20,7 @@ from opal_think.preconditions import if_match_revision
 from opal_think.schemas import Setting, SettingUpdate
 from opal_think.settings_registry import RevisionConflict, SettingsRegistry
 
-router = APIRouter(prefix="/api/v1/setting", tags=["settings"])
+router = APIRouter(prefix="/api/v1/config/setting", tags=["settings"])
 
 _KEY_PATTERN = r"^[A-Za-z][A-Za-z0-9_.-]*$"
 SettingKey = Path(min_length=1, max_length=200, pattern=_KEY_PATTERN)

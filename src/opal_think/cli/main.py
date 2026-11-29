@@ -37,22 +37,18 @@ tasks_app = typer.Typer(
     help="Task lifecycle: create submits work, list/show inspect it, watch streams it to a terminal state, "
     "cancel requests cooperative cancellation. `ask` and `chat` are shortcuts over this same lifecycle.",
     no_args_is_help=True)
-info_app = typer.Typer(help="Service health probe.", no_args_is_help=True)
 service_app = typer.Typer(help="Managed opal-think-svc process lifecycle.", no_args_is_help=True)
 # Canonical CLI layout derived from OpenAPI resource paths and operationIds
-# (kernel v0.5.0 removed the x-opal-cli extensions): `config` hosts save/load/
-# validate and the `setting` group; `persona` and `profile` are top-level groups.
+# (kernel removed the x-opal-cli extensions): `config` hosts save/load/
+# validate and the `setting` group; `profile` is a top-level group.
 config_app = typer.Typer(help="Portable configuration resources.", no_args_is_help=True)
 config_setting_app = typer.Typer(help="Portable service settings (strong-ETag guarded).", no_args_is_help=True)
-personas_app = typer.Typer(help="Named assistant personas (shared OPAL identities).", no_args_is_help=True)
 profiles_app = typer.Typer(help="Namespaced profiles (shared + module compartments).", no_args_is_help=True)
 config_app.add_typer(config_setting_app, name="setting")
 think_app.add_typer(sessions_app, name="session")
 think_app.add_typer(models_app, name="model")
 think_app.add_typer(tasks_app, name="task")
-think_app.add_typer(info_app, name="info")
 think_app.add_typer(config_app, name="config")
-think_app.add_typer(personas_app, name="persona")
 think_app.add_typer(profiles_app, name="profile")
 think_app.add_typer(service_app, name="service")
 
@@ -130,15 +126,6 @@ def _emit_human(data: Any) -> None:
     typer.echo(json.dumps(data, indent=2, default=str))
 
 
-# -- info (service identity, version, health, liveness) ------------------------------------------
-
-
-@info_app.command("health")
-def health(ctx: typer.Context) -> None:
-    """Service health: overall status, model availability and EVENT state."""
-    _emit(ctx, _call(ctx, "GET", "/api/v1/health/").json())
-
-
 @think_app.command("gui")
 def gui(ctx: typer.Context) -> None:
     """Open the SPA in a browser (served by the running service at its base URL)."""
@@ -146,7 +133,7 @@ def gui(ctx: typer.Context) -> None:
 
     state = _state(ctx)
     try:
-        state.client.get("/api/v1/health/live", timeout=2.0)
+        state.client.get("/api/v1/config/setting/", timeout=2.0)
     except ApiCallError:
         typer.echo(
             f"service unreachable at {state.client.base_url}; start it with `opal think service start`",
@@ -169,20 +156,20 @@ def _parse_value(raw: str) -> Any:
 
 
 def _setting_etag(ctx: typer.Context, key: str) -> str:
-    return _call(ctx, "GET", f"/api/v1/setting/{key}").headers["ETag"]
+    return _call(ctx, "GET", f"/api/v1/config/setting/{key}").headers["ETag"]
 
 
 @config_setting_app.command("list")
 def settings_list(ctx: typer.Context) -> None:
     """List registered settings (portable values; secrets shown as references)."""
-    data = _call(ctx, "GET", "/api/v1/setting/").json()
+    data = _call(ctx, "GET", "/api/v1/config/setting/").json()
     if _state(ctx).json_output:
         _emit(ctx, data)
         return
     # The collection is a flat OpalSettingsMap; per-key GETs supply default/restart flags.
     for key in sorted(k for k in data if k != "pending_restart_fields"):
         try:
-            item = _call(ctx, "GET", f"/api/v1/setting/{key}").json()
+            item = _call(ctx, "GET", f"/api/v1/config/setting/{key}").json()
         except typer.Exit:
             item = {"key": key, "value": data[key], "is_default": True, "pending_restart": False}
         suffix = "  (default)" if item.get("is_default", True) else "  *"
@@ -195,7 +182,7 @@ def settings_list(ctx: typer.Context) -> None:
 @config_setting_app.command("show")
 def settings_show(ctx: typer.Context, key: str) -> None:
     """Show one registered setting."""
-    _emit(ctx, _call(ctx, "GET", f"/api/v1/setting/{key}").json())
+    _emit(ctx, _call(ctx, "GET", f"/api/v1/config/setting/{key}").json())
 
 
 @config_setting_app.command("set")
@@ -207,7 +194,7 @@ def settings_set(
 ) -> None:
     """Set one setting to a native JSON value (auto-fetches the strong ETag)."""
     etag = if_match or _setting_etag(ctx, key)
-    response = _call(ctx, "PUT", f"/api/v1/setting/{key}", json={"value": _parse_value(value)}, headers={"If-Match": etag})
+    response = _call(ctx, "PUT", f"/api/v1/config/setting/{key}", json={"value": _parse_value(value)}, headers={"If-Match": etag})
     _emit(ctx, response.json())
 
 
@@ -219,11 +206,16 @@ def settings_remove(
 ) -> None:
     """Reset a setting to its registered default (removes the override)."""
     etag = if_match or _setting_etag(ctx, key)
-    _call(ctx, "DELETE", f"/api/v1/setting/{key}", headers={"If-Match": etag})
+    _call(ctx, "DELETE", f"/api/v1/config/setting/{key}", headers={"If-Match": etag})
     typer.echo(f"{key}: reset to default")
 
 
 # -- profile (kernel v3 namespaced profiles; top-level group) ------------------------------------------
+
+
+def _config_etag(ctx: typer.Context) -> str:
+    """Shared portable-configuration revision; the setting list carries it as ETag."""
+    return _call(ctx, "GET", "/api/v1/config/setting/").headers["ETag"]
 
 
 def _profile_etag(ctx: typer.Context, profile_id: str) -> str:
@@ -358,9 +350,10 @@ def profile_activate(
 def session_add(
     ctx: typer.Context,
     title: str = typer.Option(None, "--title", help="Optional human-readable label"),
+    persona: str = typer.Option(None, "--persona", help="Default persona selector for tasks in this session"),
 ) -> None:
     """Create a session (a durable conversation context container)."""
-    response = _call(ctx, "POST", "/api/v1/session/", json={"title": title})
+    response = _call(ctx, "POST", "/api/v1/session/", json={"title": title, "persona": persona})
     data = response.json()
     if _state(ctx).json_output:
         _emit(ctx, data)
@@ -452,6 +445,7 @@ def task_add(
     prompt: str,
     model: str = typer.Option(None, "--model", help="Model id (e.g. ollama:llama3.2)"),
     session_id: str = typer.Option(None, "--session-id", help="Existing session to serialize into"),
+    persona: str = typer.Option(None, "--persona", help="Persona selector (persona.<id>.* bindings apply)"),
     max_steps: int = typer.Option(None, "--max-steps", min=1, max=100),
     timeout: int = typer.Option(None, "--timeout", help="Task deadline seconds", min=1, max=3600),
     detach: bool = typer.Option(False, "--detach", help="Return the task id without awaiting"),
@@ -467,6 +461,8 @@ def task_add(
         body["model_id"] = model
     if session_id:
         body["session_id"] = session_id
+    if persona:
+        body["persona"] = persona
     if max_steps:
         body["max_steps"] = max_steps
     if timeout:
@@ -572,124 +568,13 @@ def task_cancel(ctx: typer.Context, task_id: str) -> None:
         typer.echo(f"{data['id']}  status={data['status']}  cancel_requested={data['cancel_requested']}")
 
 
-# -- persona -----------------------------------------------------------------------------------
-
-
-def _config_etag(ctx: typer.Context) -> str:
-    """Shared portable-configuration revision; persona list carries it as ETag."""
-    return _call(ctx, "GET", "/api/v1/persona/").headers["ETag"]
-
-
-def _persona_etag(ctx: typer.Context, persona_id: str) -> str:
-    return _call(ctx, "GET", f"/api/v1/persona/{persona_id}").headers["ETag"]
-
-
-@personas_app.command("list")
-def persona_list(
-    ctx: typer.Context,
-    enabled: bool = typer.Option(None, "--enabled/--no-enabled", help="Filter by enabled state"),
-) -> None:
-    """List registered personas (complete bounded catalog; no pagination)."""
-    params = {} if enabled is None else {"enabled": enabled}
-    data = _call(ctx, "GET", "/api/v1/persona/", params=params).json()
-    if _state(ctx).json_output:
-        _emit(ctx, data)
-        return
-    for p in data:
-        voice = p["voice_id"] or "-"
-        typer.echo(f"{p['persona_id']}  {p['name']}  enabled={p['enabled']}  voice={voice}")
-
-
-@personas_app.command("add")
-def persona_create(
-    ctx: typer.Context,
-    persona_id: str = typer.Option(..., "--persona-id", help="Globally unique OPAL persona identifier"),
-    name: str = typer.Option(..., "--name", help="Human-readable persona name"),
-    description: str = typer.Option(None, "--description", help="Optional character notes"),
-    voice_id: str = typer.Option(None, "--voice-id", help="OPAL Say voice binding"),
-    enabled: bool = typer.Option(True, "--enabled/--no-enabled", help="Create enabled (default) or disabled"),
-    if_match: str = typer.Option(None, "--if-match", help="ETag precondition (default: auto-fetched)"),
-) -> None:
-    """Register a persona (auto-fetches the configuration ETag)."""
-    body: dict[str, Any] = {"persona_id": persona_id, "name": name, "enabled": enabled}
-    if description is not None:
-        body["description"] = description
-    if voice_id is not None:
-        body["voice_id"] = voice_id
-    etag = if_match or _config_etag(ctx)
-    data = _call(ctx, "POST", "/api/v1/persona/", json=body, headers={"If-Match": etag}).json()
-    if _state(ctx).json_output:
-        _emit(ctx, data)
-    else:
-        typer.echo(f"persona_id: {data['persona_id']}")
-
-
-@personas_app.command("show")
-def persona_show(ctx: typer.Context, persona_id: str) -> None:
-    """Show one registered persona."""
-    _emit(ctx, _call(ctx, "GET", f"/api/v1/persona/{persona_id}").json())
-
-
-@personas_app.command("update")
-def persona_update(
-    ctx: typer.Context,
-    persona_id: str,
-    name: str = typer.Option(None, "--name", help="New human-readable name"),
-    description: str = typer.Option(None, "--description", help="New description"),
-    voice_id: str = typer.Option(None, "--voice-id", help="Rebind to a different OPAL Say voice"),
-    clear_description: bool = typer.Option(False, "--clear-description", help="Set description to null"),
-    clear_voice: bool = typer.Option(False, "--clear-voice", help="Remove the voice binding"),
-    enabled: bool = typer.Option(None, "--enabled/--no-enabled", help="Set enabled state"),
-    if_match: str = typer.Option(None, "--if-match", help="ETag precondition (default: auto-fetched)"),
-) -> None:
-    """Partially update a persona (auto-fetches the configuration ETag)."""
-    body: dict[str, Any] = {}
-    if name is not None:
-        body["name"] = name
-    if description is not None:
-        body["description"] = description
-    if clear_description:
-        body["description"] = None
-    if voice_id is not None:
-        body["voice_id"] = voice_id
-    if clear_voice:
-        body["voice_id"] = None
-    if enabled is not None:
-        body["enabled"] = enabled
-    if not body:
-        typer.echo("error: nothing to update (pass at least one field option)", err=True)
-        raise typer.Exit(1)
-    etag = if_match or _persona_etag(ctx, persona_id)
-    _emit(ctx, _call(ctx, "PATCH", f"/api/v1/persona/{persona_id}", json=body, headers={"If-Match": etag}).json())
-
-
-@personas_app.command("remove")
-def persona_remove(
-    ctx: typer.Context,
-    persona_id: str,
-    if_match: str = typer.Option(None, "--if-match", help="ETag precondition (default: auto-fetched)"),
-) -> None:
-    """Remove a persona registration (auto-fetches the configuration ETag)."""
-    etag = if_match or _persona_etag(ctx, persona_id)
-    _call(ctx, "DELETE", f"/api/v1/persona/{persona_id}", headers={"If-Match": etag})
-    typer.echo(f"{persona_id}: removed")
-
-
-@personas_app.command("validate")
-def persona_validate(ctx: typer.Context, persona_id: str) -> None:
-    """Check that a persona is registered, enabled, and its bindings resolve."""
-    data = _call(ctx, "POST", f"/api/v1/persona/{persona_id}/validate").json()
-    _emit(ctx, data)
-    if not data["valid"]:
-        raise typer.Exit(1)
-
-
 @think_app.command("ask")
 def ask(
     ctx: typer.Context,
     prompt: str,
     model: str = typer.Option(None, "--model", help="Model id"),
     session_id: str = typer.Option(None, "--session-id", help="Existing session id"),
+    persona: str = typer.Option(None, "--persona", help="Persona selector (persona.<id>.* bindings apply)"),
     stream: bool = typer.Option(True, "--stream/--no-stream", help="Stream output live"),
 ) -> None:
     """Stateless one-shot: create one task, stream it, print the answer.
@@ -702,6 +587,8 @@ def ask(
         body["model_id"] = model
     if session_id:
         body["session_id"] = session_id
+    if persona:
+        body["persona"] = persona
     data = _call(ctx, "POST", "/api/v1/task/", json=body).json()
     if stream:
         _watch_stream(ctx, data["id"])
@@ -721,6 +608,7 @@ def chat(
     ctx: typer.Context,
     model: str = typer.Option(None, "--model", help="Model id"),
     session_id: str = typer.Option(None, "--session-id", help="Resume an existing session"),
+    persona: str = typer.Option(None, "--persona", help="Persona selector for the session's tasks"),
     stream: bool = typer.Option(True, "--stream/--no-stream", help="Stream output live"),
 ) -> None:
     """Interactive session loop: creates a session when --session-id is not
@@ -728,7 +616,7 @@ def chat(
     share context. 'exit', 'quit' or Ctrl-D ends the loop.
     """
     if not session_id:
-        session_id = _call(ctx, "POST", "/api/v1/session/", json={"title": None}).json()["id"]
+        session_id = _call(ctx, "POST", "/api/v1/session/", json={"title": None, "persona": persona}).json()["id"]
         typer.echo(f"(session {session_id})", err=True)
     typer.echo("chat: 'exit' or Ctrl-D to quit", err=True)
     while True:
@@ -797,7 +685,7 @@ def config_load_cmd(
 ) -> None:
     """Atomically replace the persistent portable configuration with a snapshot."""
     body = {"snapshot": _read_snapshot_file(in_file)} if in_file else {}
-    etag = if_match or _call(ctx, "GET", "/api/v1/setting/").headers["ETag"]
+    etag = if_match or _call(ctx, "GET", "/api/v1/config/setting/").headers["ETag"]
     _emit(ctx, _call(ctx, "POST", "/api/v1/config/load", json=body, headers={"If-Match": etag}).json())
 
 

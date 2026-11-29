@@ -14,9 +14,9 @@ Ollama/OpenAI install or network access is required.
 
 - [1. Setup and first probes](#1-setup-and-first-probes)
 - [2. A deterministic model for testing](#2-a-deterministic-model-for-testing)
-- [3. Service info and health](#3-service-info-and-health)
+- [3. Service management](#3-service-management)
 - [4. Settings](#4-settings)
-- [5. Personas](#5-personas)
+- [5. Persona selectors](#5-persona-selectors)
 - [6. Models](#6-models)
 - [7. Sessions](#7-sessions)
 - [8. Tasks](#8-tasks)
@@ -47,9 +47,8 @@ opal-think-svc                      # binds 127.0.0.1:8080, SPA at /
 # Copy: point the CLI at the service (a second terminal)
 export OPAL_THINK_API_URL=http://127.0.0.1:8080
 
-opal think info ping                     # {"status": "ok"} — process is serving
-opal think info version                     # name / package version / contract api_version
-opal think info health                   # status, ready, models_available, event, active_tasks
+opal think model list                    # proves the service answers REST (empty until section 2)
+opal think config setting list           # flat setting map + pending_restart_fields
 ```
 
 `opal think` and `opal-think` are the same CLI; `opal think ...` shares a root
@@ -58,29 +57,30 @@ command with sibling OPAL services when they are installed.
 ## 2. A deterministic model for testing
 
 By default only the Ollama provider is enabled and pointed at
-`http://127.0.0.1:11434`. With no Ollama running, `health --ready` honestly
-returns 503. The built-in `fake` provider needs nothing external: `fake:echo`
+`http://127.0.0.1:11434`; with no Ollama running the model catalog is empty.
+The built-in `fake` provider needs nothing external: `fake:echo`
 echoes the last user message, `fake:script` drives scripted evals.
 
 ```bash
 # Copy: enable the fake provider (dynamic provider keys materialize on first set)
-opal think setting set providers.fake.type '"fake"'
-opal think setting set providers.fake.enabled true
-opal think setting set providers.ollama.enabled false   # optional: quiet health checks
+opal think config setting set providers.fake.type '"fake"'
+opal think config setting set providers.fake.enabled true
+opal think config setting set providers.ollama.enabled false   # optional: skip the dead default
 
 opal think model list               # fake:echo, fake:script
-opal think info health --ready           # ready: True
 ```
 
-## 3. Service info and health
+## 3. Service management
+
+v0.6.0 retired the health route family (`/api/v1/health*`) and the `info`
+command group. Liveness is just "does REST answer": any cheap read works, and
+`service` manages the `opal-think-svc` process itself.
 
 ```bash
 # Copy
-opal think info version                     # {"name":"opal-think-svc","version":...,"api_version":"1.6.0"}
-opal think info ping                     # {"status":"ok"} — supervisor liveness probe
-opal think info health                   # full Health: status|ready|models_available|event|active_tasks|pending_restart_fields
-opal think info health --live            # HealthProbe: process serving (no dependency checks)
-opal think info health --ready           # HealthProbe: at least one usable model; 503 otherwise
+opal think model list                    # service answers REST over the model catalog
+opal think service start                 # managed background start (see section 19)
+opal think service log                   # last log lines of the managed service
 ```
 
 ## 4. Settings
@@ -91,66 +91,50 @@ registered default — there is no true deletion.
 
 ```bash
 # Copy
-opal think setting list                              # flat map + pending_restart_fields
-opal think setting show task.max_concurrent          # value/default/is_default/pending_restart
-opal think setting set task.max_concurrent 8         # values are native JSON
-opal think setting set models.default_id '"fake:echo"'  # strings need quotes
-opal think setting remove task.max_concurrent        # reset to default
+opal think config setting list                              # flat map + pending_restart_fields
+opal think config setting show task.max_concurrent          # value/default/is_default/pending_restart
+opal think config setting set task.max_concurrent 8         # values are native JSON
+opal think config setting set models.default_id '"fake:echo"'  # strings need quotes
+opal think config setting remove task.max_concurrent        # reset to default
 ```
 
 To exercise the precondition machinery by hand (428 missing, 412 stale):
 
 ```bash
 # Copy: manual If-Match flow with curl
-ETAG=$(curl -fsSI http://127.0.0.1:8080/api/v1/setting/task.max_concurrent | tr -d '\r' | awk '/^[Ee][Tt]ag:/ {print $2}')
-curl -i -X PUT http://127.0.0.1:8080/api/v1/setting/task.max_concurrent \
+ETAG=$(curl -fsSI http://127.0.0.1:8080/api/v1/config/setting/task.max_concurrent | tr -d '\r' | awk '/^[Ee][Tt]ag:/ {print $2}')
+curl -i -X PUT http://127.0.0.1:8080/api/v1/config/setting/task.max_concurrent \
   -H 'Content-Type: application/json' -H "If-Match: $ETAG" -d '{"value": 8}'
-curl -i -X PUT http://127.0.0.1:8080/api/v1/setting/task.max_concurrent \
+curl -i -X PUT http://127.0.0.1:8080/api/v1/config/setting/task.max_concurrent \
   -H 'Content-Type: application/json' -d '{"value": 9}'        # -> 428 precondition_required
-curl -i -X PUT http://127.0.0.1:8080/api/v1/setting/task.max_concurrent \
+curl -i -X PUT http://127.0.0.1:8080/api/v1/config/setting/task.max_concurrent \
   -H 'Content-Type: application/json' -H 'If-Match: "s999"' -d '{"value": 9}'  # -> 412
 ```
 
-## 5. Personas
+## 5. Persona selectors
 
-Personas are named assistant identities shared across the suite; `voice_id`
-optionally binds an OPAL Say voice. They live in the same portable
-configuration as settings — the same `"s<n>"` ETag guards both.
-
-```bash
-# Copy
-opal think persona list                                          # empty catalog first
-opal think persona create amy --name "Amy" --voice-id en-gb-alan-low --description "ops assistant"
-opal think persona create bob --name "Bob" --disabled            # registered but disabled
-opal think persona list                                          # complete bounded catalog
-opal think persona list --disabled                               # enabled-state filter
-opal think persona show amy                                      # single record + ETag
-opal think persona update amy --name "Amy Prime" --clear-voice   # partial update
-opal think persona update bob --enabled
-opal think persona validate amy                                  # registered, enabled, bindings resolve
-opal think persona remove bob                                    # ETag-guarded delete
-```
-
-`validate` exits non-zero when the persona is disabled or unresolvable — useful
-in scripts.
-
-To make a persona usable on tasks, give it Think's service-local bindings
-(kernel `x-opal-persona`: the model/instructions/generation binding lives in
-this service's fields; `voice_id` stays the Say binding):
+v0.6.0 (kernel `x-opal-persona` v2.0) retired the persona registry: `persona`
+is a plain selector string on tasks and sessions — there is no persona CRUD,
+no catalog, no CLI `persona` group. Think's interpretation of a selector is
+its `persona.<id>.*` binding settings: `model_id` picks the model,
+`instructions` becomes a system message, `generation` supplies task defaults.
 
 ```bash
-# Copy
-opal think setting set persona.amy.model_id '"ollama:llama3.1:8b"'
-opal think setting set persona.amy.instructions '"Answer like a drill sergeant."'
-opal think setting set persona.amy.generation '{"max_steps": 4, "timeout_seconds": 300}'
+# Copy: bind a selector, then use it
+opal think config setting set persona.amy.model_id '"fake:echo"'
+opal think config setting set persona.amy.instructions '"Answer like a drill sergeant."'
+opal think config setting set persona.amy.generation '{"max_steps": 4, "timeout_seconds": 300}'
+
+opal think ask "status report" --persona amy
+opal think session add --title demo --persona amy     # session default persona
 ```
 
-Select it per task (`persona_id` on POST /task/) or as a session default
-(`persona_id` on POST /session/). Per-field precedence: explicit request field
-> persona binding > profile > service default. Unknown -> 422
-`invalid_persona`; disabled -> 422 `persona_disabled`. The resolved
-`{persona_id, revision, snapshot}` persists as `Task.persona`, so a historical
-task shows exactly which binding it ran under even after the persona is edited.
+Select it per task (`persona` on POST /task/, `--persona` on `ask`/`task add`)
+or as a session default (`persona` on POST /session/, `--persona` on
+`session add`). Per-field precedence: explicit request field > persona binding
+> profile > service default. A selector with no configured binding is
+unsupported -> 422 `invalid_persona`. `Task.persona` on the wire is just the
+selector string.
 
 ## 6. Models
 
@@ -237,9 +221,9 @@ Root options go before the subcommand:
 ```bash
 # Copy
 opal think --json task list                                  # exact API payload for jq piping
-opal think --api-url http://127.0.0.1:8080 health            # override OPAL_THINK_API_URL
-opal think --token secret123 health                          # bearer token (or OPAL_THINK_API_TOKEN)
-opal think --timeout 5 health                                # client timeout seconds
+opal think --api-url http://127.0.0.1:8080 model list        # override OPAL_THINK_API_URL
+opal think --token secret123 model list                      # bearer token (or OPAL_THINK_API_TOKEN)
+opal think --timeout 5 model list                            # client timeout seconds
 opal think --opal-transaction-id tx-demo --opal-session-id sess-1 \
     --opal-causation-id task_42 task create "hello" --detach # propagate X-Opal-* context
 ```
@@ -256,7 +240,7 @@ opal think gui                  # opens the SPA in your browser (checks the serv
 ```
 
 Or open <http://127.0.0.1:8080/> directly — a dependency-free single-file UI covering Ask,
-Tasks, Sessions, Models, Personas, and Settings (including ETag-guarded edits).
+Tasks, Sessions, Models, Profiles, Config, and Settings (including ETag-guarded edits).
 The token button stores a bearer token in `sessionStorage` for authenticated
 deployments.
 
@@ -312,10 +296,9 @@ more (administration, rules, settings, publish are denied):
 
 ```bash
 # Copy
-opal think setting set event.base_url '"http://127.0.0.1:8080"'
-opal think setting set event.credential_ref '"env:OPAL_EVENT_TOKEN"'   # secret *reference*
-opal think setting set event.action_allowlist '["gpu_diagnostics"]'   # explicit permission
-opal think info health            # event: available|degraded|unavailable|not_configured
+opal think config setting set event.base_url '"http://127.0.0.1:8080"'
+opal think config setting set event.credential_ref '"env:OPAL_EVENT_TOKEN"'   # secret *reference*
+opal think config setting set event.action_allowlist '["gpu_diagnostics"]'   # explicit permission
 opal think ask "run gpu_diagnostics" --model <a tool-capable model>
 ```
 
@@ -342,7 +325,7 @@ chain-depth bound, and a watcher observing `task.completed`.
 ```bash
 # Copy: the deterministic gate CI runs
 ruff check .
-pytest -q                 # ~305 tests; env-gated live tests self-skip
+pytest -q                 # ~360 tests; env-gated live tests self-skip
 scripts/verify.sh         # lint + suite with VERIFY PASS/FAIL
 python scripts/run_evals.py   # eval harness -> evalsets/report.json
 ```
@@ -354,12 +337,14 @@ THINK↔EVENT interop profile via `OPAL_THINK_LIVE_EVENT` +
 
 ## 18. Troubleshooting
 
-- **`ready: False` / 503 on `--ready`** — no usable model: enable the fake
-  provider (section 2) or start Ollama.
+- **`no models are configured or enabled` / 503** — no usable model: enable the fake
+  provider (section 2) or start Ollama; `model list` shows what is reachable.
+- **`invalid_persona` 422** — the `persona` selector has no `persona.<id>.*`
+  binding configured; set one (section 5) or drop the selector.
 - **`refusing to start ... non-loopback`** — non-loopback binds require
   `auth.enabled`; see section 15.
 - **`cannot reach OPAL-THINK API`** — service down or wrong
-  `OPAL_THINK_API_URL`; `opal think info ping` is the cheapest probe.
+  `OPAL_THINK_API_URL`; `opal think model list` is a cheap probe.
 - **`port already in use`** — rebind: `opal-think-svc --port 8081` (or
   `OPAL_THINK_PORT`).
 - **412 on a mutation** — the configuration changed since your ETag was read;

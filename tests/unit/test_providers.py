@@ -99,7 +99,7 @@ def test_provider_configs_grouping(tmp_path) -> None:
     assert provider_configs(registry)["gpu2"] == {"type": "fake", "enabled": True}
 
 
-async def test_registry_catalog_and_health_count(tmp_path) -> None:
+async def test_registry_catalog(tmp_path) -> None:
     settings = SettingsRegistry(SettingsStore(tmp_path / "t.db"))
     settings.store.set_many(
         {
@@ -112,12 +112,4 @@ async def test_registry_catalog_and_health_count(tmp_path) -> None:
     pairs, failures = await registry.catalog()
     assert failures == 0
     assert {m.name for _, m in pairs} == {"echo", "script"}
-    assert await registry.available_model_count() == 2
-
-
-async def test_registry_event_status(tmp_path) -> None:
-    settings = SettingsRegistry(SettingsStore(tmp_path / "t.db"))
-    registry = ProviderRegistry(settings)
-    assert await registry.event_status() == "not_configured"
-    settings.store.set_many({"event.base_url": "http://127.0.0.1:1"})
-    assert await registry.event_status() == "unavailable"
+    assert sum(1 for _, m in pairs if m.available) == 2

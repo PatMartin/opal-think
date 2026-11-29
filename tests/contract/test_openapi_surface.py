@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 
 def _contract() -> dict:
-    """Contract spec with kernel pathItem ``$ref``s resolved (settings/health surface)."""
+    """Contract spec with kernel pathItem ``$ref``s resolved (settings/config/profile/service surface)."""
     pkg = resources.files("opal_think").joinpath("contract")
     spec = yaml.safe_load(pkg.joinpath("opal_think.yaml").read_text(encoding="utf-8"))
     kernel = yaml.safe_load(pkg.joinpath("shared/opal_kernel.yaml").read_text(encoding="utf-8"))
@@ -42,7 +42,7 @@ def _ops(spec: dict) -> set[tuple[str, str]]:
 def test_all_contract_operations_present(client: TestClient) -> None:
     contract_ops = _ops(_contract())
     generated_ops = _ops(_generated(client))
-    assert len(contract_ops) == 36, f"contract inventory drifted: {len(contract_ops)} ops"
+    assert len(contract_ops) == 27, f"contract inventory drifted: {len(contract_ops)} ops"
     assert contract_ops == generated_ops, (
         f"missing: {sorted(contract_ops - generated_ops)}; undocumented extras: {sorted(generated_ops - contract_ops)}"
     )
@@ -68,10 +68,13 @@ def test_key_status_and_params(client: TestClient) -> None:
     assert "202" in cancel["responses"]
     # error statuses (404/409/412/428/429/503) are raised OpalHTTPException, not declared
     # response models; they are verified behaviorally in the contract tests
-    assert "503" in paths["/api/v1/health/ready"]["get"]["responses"]
-    assert "201" in paths["/api/v1/persona/"]["post"]["responses"]
-    assert "204" in paths["/api/v1/persona/{persona_id}"]["delete"]["responses"]
-    assert "200" in paths["/api/v1/health/"]["get"]["responses"]
+    assert "200" in paths["/api/v1/config/setting/"]["get"]["responses"]
+    assert "200" in paths["/api/v1/config/setting/{key}"]["put"]["responses"]
+    # v0.6.0 retirements: health and persona route families are gone
+    for retired in ("/api/v1/health/", "/api/v1/health/live", "/api/v1/health/ready",
+                    "/api/v1/persona/", "/api/v1/persona/{persona_id}",
+                    "/api/v1/persona/{persona_id}/validate", "/api/v1/setting/", "/api/v1/setting/{key}"):
+        assert retired not in paths, retired
 
 
 def test_key_schema_constraints(client: TestClient) -> None:
@@ -83,13 +86,10 @@ def test_key_schema_constraints(client: TestClient) -> None:
     for field in ("id", "status", "prompt", "steps", "steps_completed", "answer", "error", "cancel_requested"):
         assert field in task["properties"]
     assert set(schemas["TaskStatus"]["enum"]) == {"queued", "running", "completed", "failed", "cancelled", "timed_out"}
-    health = schemas["Health"]
-    for field in ("status", "ready", "models_available", "event", "active_tasks", "pending_restart_fields"):
-        assert field in health["properties"]
 
 
 def test_generated_openapi_parses_and_reports(client: TestClient) -> None:
     spec = _generated(client)
     assert spec["openapi"].startswith("3.1") or spec["openapi"].startswith("3.0")
     assert spec["info"]["title"] == "OPAL Think API"
-    assert spec["info"]["version"] == "0.5.0"
+    assert spec["info"]["version"] == "0.6.0"
