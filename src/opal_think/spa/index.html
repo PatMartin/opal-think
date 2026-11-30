@@ -181,7 +181,7 @@ document.querySelectorAll("nav button").forEach((btn) => btn.addEventListener("c
 async function renderSettings(data) {
   const tbody = $("#settings-table tbody");
   tbody.innerHTML = "";
-  // GET /setting/ is a flat OpalSettingsMap; per-key GETs supply default/restart flags.
+  // GET /config/setting/ is a flat OpalSettingsMap; per-key GETs supply default/restart flags.
   const keys = Object.keys(data).filter((k) => k !== "pending_restart_fields").sort();
   for (const key of keys) {
     let item;
@@ -519,9 +519,9 @@ async function loadAsk() {
     const { body: sessions } = await api("/api/v1/session/");
     const current = sessSel.value;
     sessSel.replaceChildren(new Option("no session", ""));
-    for (const s of sessions.items) sessSel.add(new Option(s.title || s.id, s.id));
-    sessSel.value = current;
-  } catch (_) { /* ignore */ }
+    for (const s of sessions) sessSel.add(new Option(s.title || s.id, s.id));
+    if (sessions.some((s) => s.id === current)) sessSel.value = current;
+  } catch (e) { toast(`sessions: ${e.message}`); }
 }
 
 $("#ask-submit").addEventListener("click", async () => {
@@ -645,11 +645,13 @@ async function loadTasks() {
     }
     if (!body.length) tbody.appendChild(mutedRow(5, "No tasks."));
     $("#tasks-more").replaceChildren();
-  } catch (e) { if (!append) tbody.replaceChildren(mutedRow(5, e.message)); }
+  } catch (e) { tbody.replaceChildren(mutedRow(5, e.message)); }
 }
 
 $("#task-refresh").addEventListener("click", loadTasks);
 $("#task-filter").addEventListener("change", loadTasks);
+
+loadAsk();
 
 </script>
 </body>

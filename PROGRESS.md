@@ -3,6 +3,64 @@
 Evidence log per the remediation pack's reporting standard. Counts are actual;
 unavailable figures are marked NOT RUN/UNKNOWN.
 
+## Full regression and coverage — 2026-11-29
+
+Base: `d1cd2a7` on `main`. Verification ran locally on Windows with Python
+3.13.3, pytest 9.2.0, coverage.py 7.17.3, Node 22.15.0, and Playwright 1.64.1
+with Chromium. No live credentials or external endpoints were used.
+
+| Run | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| Baseline: deterministic pytest under branch coverage (180.09 s) | 359 | 0 | 35 |
+| Baseline: `pytest tests/browser -q -rs` with `OPAL_THINK_BROWSER=1` | 16 | 1 | 0 |
+| Focused repros, before fix | 0 | 3 | 0 |
+| Focused repros plus SPA delivery and JavaScript syntax, after fix | 5 | 0 | 0 |
+| Final: `python -m coverage run -m pytest -q -rs --junitxml=var/regression-tests.xml` with `OPAL_THINK_BROWSER=1` (165.05 s) | 375 | 0 | 21 |
+| Standalone `python scripts/run_evals.py var/eval-report.json` | 17 | 0 | 1 |
+
+The final pytest passes break down into 187 contract, 114 unit, 37 CLI,
+19 browser-area checks (16 Chromium and 3 static), and 18 eval checks. The
+standalone eval report counts cases, not pytest's report-generation check.
+Ruff and `git diff --check` passed.
+
+### Confirmed fixes
+
+| Failure | Root cause and fix |
+|---|---|
+| Reload sent no authenticated API request | The initial Ask view was visible but its loader ran only after navigation. It now loads on startup; Chromium verifies the model request carries the stored bearer token and populates the picker. |
+| Ask could not select an existing session | The SPA read `sessions.items`, but the REST list returns an array. It now renders that array, preserves an available selection, and surfaces fetch failures. |
+| Tasks stayed empty on a list failure | The error handler referenced an undefined variable. It now renders the API error in the table; Chromium verifies this against a simulated HTTP 503. |
+
+All three fixes are SPA-only; REST contracts, CLI commands, and storage are
+unchanged. The regression tests are in
+[test_spa_smoke.py](tests/browser/test_spa_smoke.py).
+
+### Python coverage
+
+| Metric | Baseline | Final |
+|---|---:|---:|
+| Statements | 2,898 / 3,330 (87.03%) | 2,901 / 3,330 (87.12%) |
+| Branches | 665 / 884 (75.23%) | 666 / 884 (75.34%) |
+| Combined | 84.55% | 84.65% |
+
+Coverage measures `opal_think` Python, not JavaScript or child processes.
+The lowest combined results were the service entry point (0%), configuration
+(45%), and dotenv (53%); the HTML and JSON reports show each missed line and
+branch. See [the testing guide](docs/TESTING.md#17-automated-testing) to regenerate
+coverage and JUnit reports.
+
+### Limits and residual risk
+
+The 21 final skips were seven live Ollama smoke cases, one Ollama eval, four
+live OpenAI-compatible cases, five real THINK/EVENT interop cases, and four
+sibling EVENT boundary cases (no sibling checkout with a virtual environment).
+CI's Linux/Python 3.11 and 3.12 matrix was not rerun. The standalone eval
+completed with an upstream Starlette TestClient deprecation warning.
+
+Estimated introduced-defect risk: **5%** (subjective). The three failures
+were reproduced and covered by the final browser run. That run does not
+establish behavior in other browser engines or against live providers.
+
 | Step | Repo | SHA | Branch | Date | Tests (cmd → passed/failed/skipped) | Lint | Notes |
 |---|---|---|---|---|---|---|---|
 | 01 | opal-think | c22317d | main | 2026-11-04 | `pytest -q` → 154/0/3 (env-gated live); `pytest tests/contract/test_openapi_surface.py` → 5/0/0 | ruff PASS | CI added (lint + test 3.11/3.12 + opt-in live job); generated-vs-contract OpenAPI inventory asserted 19 ops both directions + tamper check; `scripts/verify.sh` → VERIFY PASS. CI itself NOT RUN (no remote run yet) |

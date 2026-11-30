@@ -13,9 +13,10 @@ surface; the Typer CLI and single-file SPA communicate over HTTP only.
 
 ```bash
 uv sync
-opal-think-svc                     # serves :18100 + SPA at /
-opal think model list
-opal think ask "what is 2+2"
+uv run opal-think-svc              # defaults to 127.0.0.1:8080, SPA at /
+# In another terminal:
+uv run opal think model list
+uv run opal think ask "what is 2+2"
 ```
 
 `providers.ollama.enabled` defaults true at `http://127.0.0.1:11434` (retarget via
@@ -31,7 +32,7 @@ reachable provider, task admission honestly returns 503. To run the service deta
 | GET /task/ | `task list` | Tasks view + status filter |
 | GET /task/{id} | `task show` | Task detail |
 | GET /task/{id}/stream | `task watch`, `ask`/`chat` | fetch-SSE live output |
-| POST /task/{id}/cancel | `task cancel` | — (button pending) |
+| POST /task/{id}/cancel | `task cancel` | Cancel button on active task detail |
 | POST·GET·GET·DELETE /session | `session add/list/show/remove` | Sessions view |
 | GET /model/·/model/{id} | `model list/show` | Models view |
 | GET /config/setting/, GET·PUT·DELETE /config/setting/{key} | `config setting list/show/set/remove` | Settings view |
@@ -101,12 +102,14 @@ simulated vs real-model runs distinctly with model/endpoint/git provenance.
 
 ## Verification status
 
-| Surface | Deterministic | Live |
+| Surface | Local verification | Optional external verification |
 |---|---|---|
-| REST (all ops), CLI, SPA | ✅ 359 tests | smoke-verified |
-| Ollama | ✅ mocked transport | ✅ verified vs 192.168.1.88 (`OPAL_THINK_LIVE_OLLAMA` gated tests) |
-| OpenAI | ✅ mocked transport | ⚠️ opt-in smoke only (`OPAL_THINK_LIVE_*`); no credentials in CI |
-| EVENT | ✅ `FakeEventClient` + `mock_http_event` | ✅ real EVENT 1.7.1 booted locally by `tests/integration/test_local_event_boundary.py` (execute-scoped named principal); model simulated |
+| REST, CLI, SPA | All 27 REST operations checked against the contract; CLI, SPA syntax, and opt-in Chromium smoke | — |
+| Ollama and OpenAI | Mocked transports | Opt-in real-provider smoke |
+| EVENT | `FakeEventClient` and `mock_http_event` | Real sibling EVENT with a simulated model, or opt-in real EVENT and Ollama |
+
+See [PROGRESS.md](PROGRESS.md) for run results and [the testing guide](docs/TESTING.md#17-automated-testing)
+for coverage, report generation, and skip conditions.
 
 ## SPA deployment and authentication
 
@@ -116,6 +119,8 @@ data access. Deployment notes:
 - **Bearer auth**: on deployments with REST auth enabled, set the token via the
   **API token** header button (or the first 401 will prompt for it). The token is kept in
   `sessionStorage` — tab-scoped, never written to localStorage, never placed in URLs.
+- **Ask startup**: the model and session selectors load when the page opens.
+  Reloading the tab uses its stored bearer token for those requests.
 - **Streaming**: `GET /task/{id}/stream` is consumed through a fetch-based SSE reader
   (native `EventSource` cannot send `Authorization` headers); disconnects reconcile to a
   final REST snapshot.
@@ -141,13 +146,22 @@ data access. Deployment notes:
 ## Development
 
 ```bash
-pytest                 # deterministic suite (live-gated tests skip without env)
+python -m pip install -e ".[dev]"  # from an active virtual environment
+python -m pytest -q
 ruff check .
-bash scripts/verify.sh # ruff + deterministic pytest with pass/fail counts
+bash scripts/verify.sh            # standard lint + test gate
+python -m coverage run -m pytest -q -rs
+python -m coverage report -m
+python -m coverage html -d var/coverage-html
 ```
 
-Live Ollama smoke is strictly opt-in — nothing live runs unless BOTH env vars are
-set. Tool tests require a model advertising the `tools` capability
+Coverage measures Python statements and branches, not SPA JavaScript; run the
+[Chromium smoke](docs/TESTING.md#17-automated-testing) to exercise the browser.
+Keep live-test variables unset for a local run without external endpoints.
+
+The basic live Ollama smoke requires `OPAL_THINK_LIVE_OLLAMA`; set
+`OPAL_THINK_LIVE_MODEL` to select the model and enable the Ollama tool tests.
+Tool tests require a model advertising the `tools` capability
 (e.g. llama3.1, qwen2.5, mistral-nemo); a non-tool model skips descriptively, a
 tool-capable model that emits no call fails as a capability finding. EVENT is the
 in-process `mock_http_event` fixture serving one read-only diagnostic action:
@@ -155,7 +169,7 @@ real inference and wire shape, zero machine mutation.
 
 ```bash
 OPAL_THINK_LIVE_OLLAMA=http://host:11434 OPAL_THINK_LIVE_MODEL=llama3.1:8b \
-  pytest tests/integration -v
+  pytest tests/integration/test_ollama_live.py tests/integration/test_ollama_tool_smoke.py -v
 # knobs: OPAL_THINK_LIVE_TIMEOUT=240 OPAL_THINK_LIVE_TOOL_TRIALS=1 OPAL_THINK_LIVE_REPORT=out.json
 # evidence (model tag, quantization, ollama version, per-test outcomes) is written
 # to OPAL_THINK_LIVE_REPORT or $TMP/opal_think_live_smoke.json

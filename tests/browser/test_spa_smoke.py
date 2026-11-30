@@ -181,6 +181,16 @@ def test_tasks_view_and_detail(page) -> None:
     assert "echo:" in page.locator("#task-detail").inner_text()
 
 
+def test_tasks_view_displays_api_error(page) -> None:
+    path = "**/api/v1/task/"
+    page.route(path, lambda route: route.fulfill(status=503, json={"error": {"message": "Task list unavailable"}}))
+    try:
+        page.click("button[data-view='tasks']")
+        playwright.expect(page.locator("#tasks-table tbody")).to_have_text("Task list unavailable")
+    finally:
+        page.unroute(path)
+
+
 def test_model_detail_panel(page) -> None:
     _view(page, "models")
     page.wait_for_selector("#models-table tbody tr", timeout=15000)
@@ -199,6 +209,19 @@ def test_ask_model_select_populated(page) -> None:
     )
     options = page.locator("#ask-model option").all_inner_texts()
     assert "fake:echo" in options and "fake:script" in options
+
+
+def test_ask_can_select_existing_session(page, spa_server) -> None:
+    response = page.request.post(f"{spa_server}/api/v1/session/", data={"title": "Ask session"})
+    assert response.status == 201
+    session_id = response.json()["id"]
+    try:
+        page.click("button[data-view='ask']")
+        picker = page.locator("#ask-session")
+        picker.select_option(label="Ask session", timeout=5000)
+        assert picker.input_value() == session_id
+    finally:
+        assert page.request.delete(f"{spa_server}/api/v1/session/{session_id}").status == 204
 
 
 def test_profile_lifecycle(page) -> None:
@@ -247,8 +270,7 @@ def test_service_view_renders(page) -> None:
 def test_auth_token_sent_as_bearer(page) -> None:
     with _dialogs(page, "secret123"):
         page.click("#token-btn")
-        page.wait_for_timeout(500)
-    assert page.evaluate("sessionStorage.getItem('opal_token')") == "secret123"
-    # Reload re-runs SPA init; its API calls must carry the bearer header.
-    with page.expect_request(lambda r: r.headers.get("authorization") == "Bearer secret123"):
-        page.reload(wait_until="networkidle")
+    with page.expect_request("**/api/v1/model/", timeout=5000) as request:
+        page.reload()
+    assert request.value.headers.get("authorization") == "Bearer secret123"
+    playwright.expect(page.locator("#ask-model option")).to_have_text(["default model", "fake:echo", "fake:script"])

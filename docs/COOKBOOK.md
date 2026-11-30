@@ -20,7 +20,7 @@ opal-think-svc
 ## THINK-only use cases
 
 These recipes use only OPAL-THINK's CLI and its configured model providers.
-They need no external OPAL module. `ask` waits for an answer; `task create
+They need no external OPAL module. `ask` waits for an answer; `task add
 --detach` returns immediately with a durable task ID.
 
 ### 1. Turn a messy meeting note into decisions and owners
@@ -123,7 +123,7 @@ Detach admission from observation, then inspect its durable final snapshot.
 
 ```bash
 # Copy
-TASK_ID="$(opal think task create --detach --timeout 900 --max-steps 12 \
+TASK_ID="$(opal think task add --detach --timeout 900 --max-steps 12 \
   'Survey approaches for cursor pagination and recommend one for a REST API.')"
 opal think task watch "$TASK_ID"
 opal think task show "$TASK_ID"
@@ -135,7 +135,7 @@ Task streams expose short user-safe summaries, not hidden chain-of-thought.
 
 ```bash
 # Copy
-TASK_ID="$(opal think task create --detach 'Outline a safe migration from a monolith to modular services.')"
+TASK_ID="$(opal think task add --detach 'Outline a safe migration from a monolith to modular services.')"
 opal think task watch "$TASK_ID"
 ```
 
@@ -201,7 +201,7 @@ opal think model list
 
 ```bash
 # Copy
-opal think task create --max-steps 2 --timeout 20 \
+opal think task add --max-steps 2 --timeout 20 \
   'Classify this request as urgent, normal, or blocked and explain in one sentence:
   customer cannot sign in after a password reset.'
 ```
@@ -212,7 +212,7 @@ opal think task create --max-steps 2 --timeout 20 \
 
 ```bash
 # Copy
-opal think --json task create --detach 'Return a JSON object with keys risk, owner, and next_step.' \
+opal think --json task add --detach 'Return a JSON object with keys risk, owner, and next_step.' \
   | tee admitted-task.json
 ```
 
@@ -283,7 +283,7 @@ its side effects, and SAY announces the result to a release bridge.
 
 ```bash
 # Copy
-TASK_ID="$(opal think task create --detach \
+TASK_ID="$(opal think task add --detach \
   'Evaluate whether release 2026.11.7 meets our stated go/no-go criteria.')"
 opal think task watch "$TASK_ID"
 # Register EVENT action release.approve_or_hold to POST this task context to THINK or an approver.
@@ -484,7 +484,7 @@ creates a claim/evidence matrix, and EVENT creates a human fact-check task.
 
 ```bash
 # Copy
-opal think task create --detach --max-steps 6 \
+opal think task add --detach --max-steps 6 \
   'Build a claim/evidence matrix for an editorial pitch from supplied transcript
 and image-analysis context. Mark unsupported claims for human verification.'
 ```
@@ -510,7 +510,7 @@ rules; SAY broadcasts the approved update; LISTEN captures the human decision.
 
 ```bash
 # Copy
-opal think task create --detach --max-steps 5 --timeout 300 \
+opal think task add --detach --max-steps 5 --timeout 300 \
   'Given an EVENT outage payload, recommend the next registered read-only
 diagnostic or approved remediation. Include expected evidence, stop conditions,
 and rollback considerations.'

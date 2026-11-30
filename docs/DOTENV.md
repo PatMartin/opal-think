@@ -23,7 +23,7 @@ application-factory imports do not load, create, or mutate dotenv state.
 
 If the default `.env` is missing, the entry point creates a local snapshot
 from supported configuration-file values and built-in defaults before
-evironment and CLI overrides are applied. Creation uses an exclusive create
+environment and CLI overrides are applied. Creation uses an exclusive create
 operation and restrictive permissions where the platform supports them.
 Secrets are emitted only as commented placeholders. If creation fails, startup
 continues with the existing sources and emits a warning.
@@ -60,6 +60,7 @@ redirect the file or re-enable a disabled policy. The orchestrator then adds
 its documented service host/port variables so they still override configured
 values.
 
-See `.env.example` for supported variables. Variables containing tokens,
-passwords, credentials, or API keys are intentionally omitted from generated
-snapshots.
+See [.env.example](../.env.example) for supported variables. Generated
+snapshots never copy token, password, credential, or API key values.
+For automated regression runs, set the browser and live-test gates in the
+test process environment as described in the [testing guide](TESTING.md#17-automated-testing).

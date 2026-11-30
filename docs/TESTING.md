@@ -39,7 +39,8 @@ Ollama/OpenAI install or network access is required.
 ```bash
 # Copy: install and start the service (one terminal)
 cd opal-think
-uv venv && uv pip install -e ".[dev]"
+uv venv && source .venv/bin/activate
+uv pip install -e ".[dev]"
 opal-think-svc                      # binds 127.0.0.1:8080, SPA at /
 ```
 
@@ -102,7 +103,7 @@ To exercise the precondition machinery by hand (428 missing, 412 stale):
 
 ```bash
 # Copy: manual If-Match flow with curl
-ETAG=$(curl -fsSI http://127.0.0.1:8080/api/v1/config/setting/task.max_concurrent | tr -d '\r' | awk '/^[Ee][Tt]ag:/ {print $2}')
+ETAG=$(curl -fsS -D - -o /dev/null http://127.0.0.1:8080/api/v1/config/setting/task.max_concurrent | tr -d '\r' | awk 'tolower($1) == "etag:" {print $2}')
 curl -i -X PUT http://127.0.0.1:8080/api/v1/config/setting/task.max_concurrent \
   -H 'Content-Type: application/json' -H "If-Match: $ETAG" -d '{"value": 8}'
 curl -i -X PUT http://127.0.0.1:8080/api/v1/config/setting/task.max_concurrent \
@@ -157,19 +158,19 @@ active.
 ```bash
 # Copy
 SID=$(opal think session add --title "demo" | awk '{print $2}')
-opal think session list                   # newest-updated first, --limit/--cursor for paging
+opal think session list                   # newest-updated first; use --limit to bound results
 opal think session show "$SID"            # metadata + task_count
 opal think session remove "$SID"          # 204; 409 if tasks are queued/running
 ```
 
 ## 8. Tasks
 
-Tasks are the unit of work. `task create` waits for a terminal state by
+Tasks are the unit of work. `task add` waits for a terminal state by
 default; `--detach` returns the durable id immediately.
 
 ```bash
 # Copy
-TID=$(opal think task create "say hello" --model fake:echo --detach)
+TID=$(opal think task add "say hello" --model fake:echo --detach)
 opal think task show "$TID"               # status, answer, bounded step list
 opal think task list                      # retained tasks, newest first
 opal think task list --status completed --session-id "$SID"
@@ -187,7 +188,7 @@ then shows the authoritative snapshot.
 
 ```bash
 # Copy
-TID=$(opal think task create "count to three" --model fake:echo --detach)
+TID=$(opal think task add "count to three" --model fake:echo --detach)
 opal think task watch "$TID"              # live task.output/task.action frames, then snapshot
 ```
 
@@ -204,7 +205,7 @@ opal think chat                                    # creates a session, loops: e
 opal think chat --session-id "$SID"                # resume an existing session
 ```
 
-Exit codes: `ask`/`task create`/`watch` return 2 when the task finishes
+Exit codes: `ask`/`task add`/`task watch` return 2 when the task finishes
 non-`completed`, so `&&`/`||` work in scripts.
 
 ## 11. The command tree
@@ -225,7 +226,7 @@ opal think --api-url http://127.0.0.1:8080 model list        # override OPAL_THI
 opal think --token secret123 model list                      # bearer token (or OPAL_THINK_API_TOKEN)
 opal think --timeout 5 model list                            # client timeout seconds
 opal think --opal-transaction-id tx-demo --opal-session-id sess-1 \
-    --opal-causation-id task_42 task create "hello" --detach # propagate X-Opal-* context
+    --opal-causation-id task_42 task add "hello" --detach # propagate X-Opal-* context
 ```
 
 The service echoes `X-Opal-Session-Id`, `X-Opal-Transaction-Id`,
@@ -240,9 +241,10 @@ opal think gui                  # opens the SPA in your browser (checks the serv
 ```
 
 Or open <http://127.0.0.1:8080/> directly — a dependency-free single-file UI covering Ask,
-Tasks, Sessions, Models, Profiles, Config, and Settings (including ETag-guarded edits).
-The token button stores a bearer token in `sessionStorage` for authenticated
-deployments.
+Tasks, Sessions, Models, Profiles, Config, Settings (including ETag-guarded
+edits), and Service. Ask loads the available models and retained sessions on
+page load. The token button stores a bearer token in `sessionStorage`; opening
+another tab may require entering it again.
 
 ## 14. REST-only behaviors the CLI does not wrap
 
@@ -269,20 +271,24 @@ Loopback binds (the default) may run unauthenticated. Non-loopback binds
 refuse to start without bearer auth:
 
 ```bash
-# Copy: auth-enabled config (config/think.yaml)
-cat > /tmp/think-auth.yaml <<'EOF'
+# Copy: run an isolated auth-enabled instance
+AUTH_DIR=$(mktemp -d)
+cat > "$AUTH_DIR/think-auth.yaml" <<'EOF'
 server: {host: 127.0.0.1, port: 8081}
 auth: {enabled: true, token_env: OPAL_THINK_API_TOKEN}
 EOF
-export OPAL_THINK_API_TOKEN=secret123
-opal-think-svc --config /tmp/think-auth.yaml
+read -rsp 'Set a disposable test token: ' OPAL_THINK_API_TOKEN; echo
+export OPAL_THINK_API_TOKEN
+OPAL_THINK_DB_PATH="$AUTH_DIR/think.db" OPAL_THINK_PID_FILE="$AUTH_DIR/think.pid" \
+  opal-think-svc --no-env-file --config "$AUTH_DIR/think-auth.yaml"
 ```
 
 ```bash
-# Copy: against the auth-enabled instance
-curl -i http://127.0.0.1:8081/api/v1/info/             # -> 401 unauthorized envelope
-opal think --api-url http://127.0.0.1:8081 --token secret123 info
-opal think --api-url http://127.0.0.1:8081 --token wrong info   # -> error: 401
+# Copy: from a second terminal
+curl -i http://127.0.0.1:8081/api/v1/model/            # -> 401 unauthorized envelope
+read -rsp 'Enter the same test token: ' OPAL_THINK_API_TOKEN; echo
+export OPAL_THINK_API_TOKEN
+opal think --no-env-file --api-url http://127.0.0.1:8081 model list
 ```
 
 ## 16. OPAL-EVENT integration
@@ -322,18 +328,51 @@ chain-depth bound, and a watcher observing `task.completed`.
 
 ## 17. Automated testing
 
+From the repository root in an active virtual environment, install the `dev`
+extra. CI runs lint and the deterministic suite without external services.
+Use Node.js to include the SPA JavaScript syntax check; pytest reports a skip
+when `node` is absent.
+
 ```bash
-# Copy: the deterministic gate CI runs
+python -m pip install -e ".[dev]"
 ruff check .
-pytest -q                 # ~360 tests; env-gated live tests self-skip
-scripts/verify.sh         # lint + suite with VERIFY PASS/FAIL
-python scripts/run_evals.py   # eval harness -> evalsets/report.json
+python -m pytest -q -rs
+bash scripts/verify.sh         # lint + suite with VERIFY PASS/FAIL
 ```
 
-Live suites are opt-in via env: `OPAL_THINK_LIVE_OLLAMA` +
-`OPAL_THINK_LIVE_MODEL`, `OPAL_THINK_LIVE_OPENAI` + `OPENAI_API_KEY`, and the
-THINK↔EVENT interop profile via `OPAL_THINK_LIVE_EVENT` +
-`OPAL_EVENT_EXECUTE_TOKEN`.
+For a full local run with browser smoke, install Playwright and its Chromium
+build, then enable the browser tests in the same shell you use for pytest:
+
+```bash
+python -m pip install playwright
+python -m playwright install chromium
+export OPAL_THINK_BROWSER=1    # PowerShell: $env:OPAL_THINK_BROWSER = '1'
+```
+
+Then run the suite under coverage and generate reports:
+
+```bash
+python -m coverage run -m pytest -q -rs --junitxml=var/regression-tests.xml
+python -m coverage report -m
+python -m coverage html -d var/coverage-html
+python -m coverage json -o var/coverage.json
+python scripts/run_evals.py var/eval-report.json
+```
+
+Reports go under `var/`; raw coverage data goes to `.coverage.local`. Coverage
+measures Python statements and branches in `opal_think`, not JavaScript or
+external service processes. Chromium smoke exercises the actual SPA against a
+local service with a fake model. See [the progress log](../PROGRESS.md) for
+measured results.
+
+Keep `OPAL_THINK_LIVE_*` variables unset for a local-only run. Basic Ollama
+smoke uses `OPAL_THINK_LIVE_OLLAMA`; tool tests and the live eval also require
+`OPAL_THINK_LIVE_MODEL`. OpenAI-compatible smoke requires
+`OPAL_THINK_LIVE_OPENAI`, `OPAL_THINK_LIVE_OPENAI_MODEL`, and the credential
+named by `OPAL_THINK_LIVE_OPENAI_KEY` (default: `OPENAI_API_KEY`). Real
+THINK↔EVENT interop requires `OPAL_THINK_LIVE_EVENT`, the Ollama URL and
+model, and the execute-scoped credential. The sibling EVENT boundary test
+auto-detects a configured checkout as described in section 16.
 
 ## 18. Troubleshooting
 
@@ -360,13 +399,14 @@ child pid is tracked in `logs/opal_think.pid`.
 
 ```bash
 # Copy
-opal think service start            # detached start; returns once the pidfile lands
+opal think service start            # launch the service in the background
 opal think service start            # again -> stops the running service, then replaces it
 opal think service log              # last 10 log lines
 opal think service stop             # SIGTERM via the pidfile
 ```
 
-`service start` also frees the configured port when a *foreign* process holds
-it — e.g. a manually launched `opal-think-svc` — by stopping the occupant
-first. `--config` selects a YAML config (or `OPAL_THINK_CONFIG`). `logs/` is
-gitignored.
+The CLI calls the service API first and falls back to local process management
+if it cannot connect. It does not free a port held by an unrelated process.
+Choose a free port if there is a bind conflict. For a local cold start,
+`--config` selects a YAML config (or `OPAL_THINK_CONFIG`); use `--append` to
+preserve the existing log. `logs/` is gitignored.
