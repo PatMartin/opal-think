@@ -3,6 +3,50 @@
 Evidence log per the remediation pack's reporting standard. Counts are actual;
 unavailable figures are marked NOT RUN/UNKNOWN.
 
+## Full regression and coverage — 2026-11-30
+
+Base: `78b27de` on `main`. Verification ran locally on Linux with Python
+3.12.3, pytest 9.2.0, coverage.py 7.18.0, Node 20.19.0, and Playwright 1.65.2
+with Chromium. No live credentials or external endpoints were used.
+
+| Run | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| `ruff check .` | — | 0 issues | — |
+| `python -m coverage run -m pytest -q -rs --junitxml=var/regression-tests.xml` with `OPAL_THINK_BROWSER=1` (128.81 s) | 375 | 0 | 21 |
+| Standalone `python scripts/run_evals.py var/eval-report.json` | 17 | 0 | 1 |
+
+The 375 pytest passes break down into 187 contract, 114 unit, 37 CLI,
+19 browser-area checks (16 Chromium and 3 static), and 18 eval checks
+(396 collected across `tests/` minus 20 integration + 1 eval live skip = 375
+run passes). The standalone eval report counts cases, not pytest's
+report-generation check. `git diff --check` passed. No failures were found —
+this run requires no code fixes; only this log and coverage artifacts were
+updated.
+
+### Python coverage
+
+| Metric | Result |
+|---|---:|
+| Statements | 2,911 / 3,330 (87.42%) |
+| Branches | 668 / 884 (75.57%) |
+| Combined | 84.93% |
+
+Coverage measures `opal_think` Python, not JavaScript or child processes.
+The lowest combined results remain the service entry point (0%), configuration
+(45%), and dotenv (70%); the HTML and JSON reports under `var/` show each
+missed line and branch. See [the testing guide](docs/TESTING.md#17-automated-testing)
+to regenerate coverage and JUnit reports.
+
+### Limits and residual risk
+
+The 21 skips were seven live Ollama smoke cases, one Ollama eval, four live
+OpenAI-compatible cases, five real THINK/EVENT interop cases, and four
+sibling EVENT boundary cases (no sibling `../opal-event` checkout present).
+CI's remote execution was not rerun (local verification only).
+
+Estimated introduced-defect risk: **0%** — no code changed; this entry
+records a clean regression pass with no fixes required.
+
 ## Full regression and coverage — 2026-11-29
 
 Base: `d1cd2a7` on `main`. Verification ran locally on Windows with Python

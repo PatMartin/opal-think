@@ -24,6 +24,18 @@ uv run opal think ask "what is 2+2"
 reachable provider, task admission honestly returns 503. To run the service detached,
 `opal think service start|log|stop` manages a background process under `logs/`.
 
+## Documentation
+
+- [docs/USER_GUIDE.md](docs/USER_GUIDE.md) — concepts (tasks, sessions, models,
+  personas, settings, profiles), configuration, authentication, and troubleshooting.
+- [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md) — every `opal think` command,
+  option, and default.
+- [docs/COOKBOOK.md](docs/COOKBOOK.md) — 40 runnable recipes, including
+  cross-module flows with OPAL-EVENT, LISTEN, LOOK, and SAY.
+- [docs/TESTING.md](docs/TESTING.md) — a sequential walkthrough of every
+  command and REST-only behavior, plus how to run the test suite and coverage.
+- [docs/DOTENV.md](docs/DOTENV.md) — `.env` precedence and startup behavior.
+
 ## REST → CLI → SPA parity (all 27 contract operations)
 
 | REST | CLI | SPA |
