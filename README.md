@@ -6,7 +6,7 @@ may act on the world **only** through registered OPAL-EVENT actions — never by
 executing model-generated shell/URL/Python directly. REST is the sole implementation
 surface; the Typer CLI and single-file SPA communicate over HTTP only.
 
-- Contract: `openapi/opal_think_v0.6.0.yaml` (vendored byte-identical at `src/opal_think/contract/`)
+- Contract: `openapi/opal_think_v0.7.0.yaml` (vendored byte-identical at `src/opal_think/contract/`)
 - Stack: FastAPI · Pydantic v2 · Typer · HTTPX · stdlib SQLite under `var/` · asyncio engine
 
 ## Quick start

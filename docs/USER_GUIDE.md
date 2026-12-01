@@ -47,7 +47,7 @@ cross-module recipes see [the cookbook](COOKBOOK.md).
   or run Python on a model's say-so. The only side effects it can request are
   OPAL-EVENT actions that are both registered in EVENT and explicitly
   permitted by THINK's own `event.action_allowlist` setting.
-- **REST-first.** The REST API (contract: [`openapi/opal_think_v0.6.0.yaml`](../openapi/opal_think_v0.6.0.yaml))
+- **REST-first.** The REST API (contract: [`openapi/opal_think_v0.7.0.yaml`](../openapi/opal_think_v0.7.0.yaml))
   is the single source of behavior. The Typer CLI (`opal think ...`) and the
   bundled single-file SPA are both clients of that API over HTTP — neither
   reads the database or calls a model provider directly.
@@ -398,7 +398,7 @@ for a section-by-section exercise of every command and REST-only behavior.
 ## 7. Using the REST API directly
 
 Every route lives under `/api/v1/...`; the authoritative shape is
-[`openapi/opal_think_v0.6.0.yaml`](../openapi/opal_think_v0.6.0.yaml) (vendored
+[`openapi/opal_think_v0.7.0.yaml`](../openapi/opal_think_v0.7.0.yaml) (vendored
 byte-identical at `src/opal_think/contract/`). A few conventions apply
 uniformly across the whole surface:
 
@@ -514,5 +514,5 @@ payload rather than the human summary.
   suite and coverage reports.
 - [docs/DOTENV.md](DOTENV.md) — `.env` precedence, startup behavior, and the
   OPAL-orchestrator subprocess contract.
-- [openapi/opal_think_v0.6.0.yaml](../openapi/opal_think_v0.6.0.yaml) — the
+- [openapi/opal_think_v0.7.0.yaml](../openapi/opal_think_v0.7.0.yaml) — the
   authoritative REST contract.

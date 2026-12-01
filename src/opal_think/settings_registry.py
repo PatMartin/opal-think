@@ -375,7 +375,7 @@ class SettingsStore:
     # semantics now live entirely in the ``persona.<id>.*`` binding settings
     # (kernel ``x-opal-persona`` v2.0).
 
-    # -- profiles (v0.6.0 kernel v3 namespaced profiles; share the global revision) ---------------------
+    # -- profiles (v0.7.0 kernel v3 namespaced profiles; share the global revision) ---------------------
     #
     # A profile is a portable namespaced document: opaque string ``id``, required
     # ``shared`` and ``modules`` maps (empty objects valid). Indexed fields are
@@ -576,7 +576,7 @@ class SettingsStore:
 
         return self._checked_write(write, expect_global=expect_global)
 
-    # -- wholesale portable-config replace (config load, v0.6.0) --------------------------------
+    # -- wholesale portable-config replace (config load, v0.7.0) --------------------------------
 
     def replace_portable_config_checked(
         self,

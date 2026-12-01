@@ -1,4 +1,4 @@
-"""Contract tests: /api/v1/config save/load/validate (kernel config_* path items, v0.6.0).
+"""Contract tests: /api/v1/config save/load/validate (kernel config_* path items, v0.7.0).
 
 Snapshots are the kernel ``OpalConfigSnapshot`` envelope — ``format_version``,
 ``module``, ``created_at``, flat ``settings`` overrides and ``resources`` sections —

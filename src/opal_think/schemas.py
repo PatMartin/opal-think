@@ -1,4 +1,4 @@
-"""Pydantic models mirroring ``openapi/opal_think_v0.6.0.yaml`` component schemas.
+"""Pydantic models mirroring ``openapi/opal_think_v0.7.0.yaml`` component schemas.
 
 The OpenAPI contract is authoritative; these models implement it exactly:
 ``additionalProperties: false`` maps to ``extra="forbid"``, required fields are non-defaulted,
@@ -69,7 +69,7 @@ class TaskStatus(StrEnum):
 
 TERMINAL_TASK_STATUSES = {TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED, TaskStatus.TIMED_OUT}
 
-# Kernel ``OpalPersona``: plain persona selector string (v0.6.0 — no registry,
+# Kernel ``OpalPersona``: plain persona selector string (v0.7.0 — no registry,
 # no record structure; interpretation is service-defined).
 _PERSONA_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]*$"
 
@@ -234,7 +234,7 @@ class ServiceLogTail(BaseModel):
     lines: list[str] = Field(default_factory=list)
 
 
-# -- configuration snapshots (kernel ``config_*`` path items, v0.6.0) ------------------------------------
+# -- configuration snapshots (kernel ``config_*`` path items, v0.7.0) ------------------------------------
 
 SNAPSHOT_FORMAT_VERSION = "1.0.0"
 SNAPSHOT_MODULE = "opal-think"
@@ -325,7 +325,7 @@ def _reject_null(value: Any) -> Any:
 NonNull = Annotated[_T | None, BeforeValidator(_reject_null)]
 
 
-# -- profiles (v0.6.0 kernel ``OpalProfile`` family: namespaced ``shared`` + ``modules``) --------------
+# -- profiles (v0.7.0 kernel ``OpalProfile`` family: namespaced ``shared`` + ``modules``) --------------
 #
 # A profile is a portable namespaced document: opaque string ``id``, required
 # ``shared`` and ``modules`` sections (empty objects valid). The opal-think
