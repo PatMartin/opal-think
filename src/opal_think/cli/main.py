@@ -97,12 +97,17 @@ def _state(ctx: typer.Context) -> CliState:
     return ctx.find_root().obj if not isinstance(ctx.obj, CliState) else ctx.obj
 
 
-def _call(ctx: typer.Context, method: str, path: str, **kwargs: Any):
+def _raw_call(ctx: typer.Context, method: str, path: str, **kwargs: Any):
+    """Request without error translation; ``ApiCallError`` propagates to the caller."""
     state = _state(ctx)
     if state.context_headers:
         kwargs["headers"] = {**state.context_headers, **(kwargs.get("headers") or {})}
+    return state.client.request(method, path, **kwargs)
+
+
+def _call(ctx: typer.Context, method: str, path: str, **kwargs: Any):
     try:
-        return state.client.request(method, path, **kwargs)
+        return _raw_call(ctx, method, path, **kwargs)
     except ApiCallError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(1) from exc
@@ -726,7 +731,7 @@ def service_start(
     is unreachable it falls back to the same pidfile/log bookkeeping locally, which
     is what lets `service start` cold-start a stopped service."""
     try:
-        _emit(ctx, _call(ctx, "POST", "/api/v1/service/start", json={"append": append}).json())
+        _emit(ctx, _raw_call(ctx, "POST", "/api/v1/service/start", json={"append": append}).json())
         return
     except ApiCallError as exc:
         if exc.status_code != 0:
@@ -740,7 +745,7 @@ def service_start(
 def service_stop(ctx: typer.Context) -> None:
     """Stop the managed server if it is running (not an error when already stopped)."""
     try:
-        _emit(ctx, _call(ctx, "POST", "/api/v1/service/stop").json())
+        _emit(ctx, _raw_call(ctx, "POST", "/api/v1/service/stop").json())
         return
     except ApiCallError as exc:
         if exc.status_code != 0:
@@ -757,12 +762,9 @@ def service_stop(ctx: typer.Context) -> None:
 def service_log(ctx: typer.Context, lines: int = typer.Option(10, "--lines", "-n", min=1, max=1000)) -> None:
     """Print the trailing lines of the service log."""
     try:
-        _emit(ctx, _call(ctx, "GET", "/api/v1/service/log", params={"lines": lines}).json())
+        _emit(ctx, _raw_call(ctx, "GET", "/api/v1/service/log", params={"lines": lines}).json())
         return
     except ApiCallError as exc:
-        if exc.status_code == 404:
-            typer.echo(f"error: {exc}", err=True)
-            raise typer.Exit(1) from exc
         if exc.status_code != 0:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(1) from exc
