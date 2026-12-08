@@ -129,8 +129,8 @@ class ServiceProcessManager:
         if self.config is not None:
             if self.config.config_path:
                 env["OPAL_THINK_CONFIG"] = str(Path(self.config.config_path).resolve())
-            env["OPAL_THINK_HOST"] = self.config.host
-            env["OPAL_THINK_PORT"] = str(self.config.port)
+            env["OPAL_THINK_HOST"] = self.config.server.host
+            env["OPAL_THINK_PORT"] = str(self.config.server.port)
         waits = list(wait_for_pids)
         if waits:
             env["OPAL_THINK_WAIT_FOR_PID"] = ",".join(str(p) for p in waits)

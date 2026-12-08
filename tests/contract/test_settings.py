@@ -18,9 +18,10 @@ def test_list_settings(client: TestClient) -> None:
     assert response.status_code == 200
     assert response.headers["ETag"].startswith('"s')
     body = response.json()
-    # kernel OpalSettingsMap: flat dotted-key map + reserved pending_restart_fields
-    assert body["pending_restart_fields"] == []
-    keys = sorted(k for k in body if k != "pending_restart_fields")
+    # kernel OpalSettingsMap: flat dotted-key map only; lifecycle metadata such as
+    # pending_restart_fields is never mixed into the map
+    assert "pending_restart_fields" not in body
+    keys = sorted(body)
     assert "task.max_concurrent" in keys
     assert "providers.ollama.base_url" in keys
     assert body["task.max_concurrent"] == 4
@@ -31,12 +32,19 @@ def test_show_setting(client: TestClient) -> None:
     assert response.status_code == 200
     assert response.headers["ETag"] == '"k0"'
     body = response.json()
+    # kernel SettingRead: effective + configured + default + provenance
     assert body == {
         "key": "task.max_concurrent",
         "value": 4,
+        "configured_value": 4,
         "default": 4,
+        "has_override": False,
         "is_default": True,
+        "source": "default",
+        "restart_required": False,
         "pending_restart": False,
+        "updated_at": None,
+        "warnings": [],
     }
 
 
@@ -150,6 +158,27 @@ def test_duplicate_key_etag_second_write_fails(client: TestClient) -> None:
 def test_collection_patch_retired(client: TestClient) -> None:
     """v0.5.0: PATCH /api/v1/config/setting/ is retired; collection writes go through config load."""
     assert client.patch("/api/v1/config/setting/", json={"task.max_concurrent": 6}).status_code in (404, 405)
+
+
+def test_cross_field_validation(client: TestClient) -> None:
+    """A default may not exceed its limit: default_max_steps <= max_steps_limit."""
+    etag = client.get("/api/v1/config/setting/task.default_max_steps").headers["ETag"]
+    response = client.put(
+        "/api/v1/config/setting/task.default_max_steps", json={"value": 30}, headers={"If-Match": etag}
+    )
+    assert response.status_code == 422  # would exceed task.max_steps_limit (25)
+    # lowering the limit below the default is likewise rejected
+    etag = client.get("/api/v1/config/setting/task.max_steps_limit").headers["ETag"]
+    response = client.put(
+        "/api/v1/config/setting/task.max_steps_limit", json={"value": 5}, headers={"If-Match": etag}
+    )
+    assert response.status_code == 422
+    # a coherent pair is accepted
+    etag = client.get("/api/v1/config/setting/task.default_max_steps").headers["ETag"]
+    response = client.put(
+        "/api/v1/config/setting/task.default_max_steps", json={"value": 20}, headers={"If-Match": etag}
+    )
+    assert response.status_code == 200
 
 
 def test_malformed_if_match_rejected(client: TestClient) -> None:

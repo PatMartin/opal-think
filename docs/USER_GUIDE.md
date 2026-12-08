@@ -124,9 +124,13 @@ opal-think-svc --config think.yaml
 | `OPAL_THINK_DB_PATH` | Overrides `db_path` (default `var/think.db`) |
 | `OPAL_THINK_API_TOKEN` | Bearer token value when `auth.enabled` is true; also read by the CLI as the client credential |
 | `OPAL_THINK_API_URL` | Base URL the CLI talks to (default `http://127.0.0.1:8080`) |
+| `OPAL_THINK_<KEY>` | Deployment overlay for any registered portable setting, dots replaced by `__` — e.g. `OPAL_THINK_TASK__MAX_CONCURRENT`; see [5.5 Settings](#55-settings) |
 
 Environment variables always take precedence over the YAML file; see
 [.env.example](../.env.example) for the same variables in dotenv form.
+The bootstrap YAML file is validated against a strict schema: unknown
+keys are rejected, and a missing, unreadable, or malformed file fails
+with a clear error at startup.
 
 ### Dotenv (`.env`)
 
@@ -284,16 +288,42 @@ true deletion. Secret-bearing settings (`*.credential_ref`) only ever store
 a *reference* (`env:NAME` or a bare `ENV_VAR_NAME`), never raw credential
 material.
 
+**Deployment overlays.** Every registered key also accepts a non-persistent
+override through the environment variable `OPAL_THINK_<KEY>` — the key
+uppercased with `.` → `__` and `-` → `_` (e.g. `task.max_concurrent` →
+`OPAL_THINK_TASK__MAX_CONCURRENT`,
+`providers.ollama.base_url` → `OPAL_THINK_PROVIDERS__OLLAMA__BASE_URL`).
+Overlay values parse as JSON first, then as plain strings — the same rule as
+the CLI. The precedence is OS environment > `.env` file > persisted override
+> registered default, mirroring the bootstrap chain. Overlays are evaluated
+at read time, so providers, the task engine, and the REST map all see
+effective values — yet they are **never persisted**: `config save` exports
+persisted overrides only, and a dynamically materialized key
+(e.g. `OPAL_THINK_PROVIDERS__MYPROV__ENABLED`) appears in the settings map
+without any stored row. An overlay value that fails the setting's validation
+is ignored (the configured value stands) and reported as a structured
+warning on the setting record, on live `config validate`, and in the startup
+log.
+
+**Read model (kernel `SettingRead`).** Single-key GET/PUT responses carry
+`value` (the *effective* value after overlays), `configured_value` (the
+persisted value), `default`, `has_override`, `is_default`, `source`
+(`default`/`persisted`/`dotenv`/`environment` — the provenance of the
+effective value), `restart_required`, `pending_restart`, `updated_at`, and
+`warnings`. The collection `GET /api/v1/config/setting/` returns the flat
+kernel `OpalSettingsMap` — registered keys to effective values only;
+lifecycle metadata is never mixed into the map.
+
 ```bash
-opal think config setting list                       # flat map + pending_restart_fields
-opal think config setting show task.max_concurrent
+opal think config setting list                       # flat map of effective values
+opal think config setting show task.max_concurrent   # SettingRead incl. provenance
 opal think config setting set task.max_concurrent 8
 opal think config setting remove task.max_concurrent  # back to the default (4)
 ```
 
-No currently registered setting requires a restart to take effect, but the
-contract reserves `pending_restart_fields` on the collection response for
-settings that will.
+No currently registered setting requires a restart to take effect. Were one
+registered, its `SettingRead` would carry `pending_restart: true` until the
+restart, and `config load` results would name it in `pending_restart_fields`.
 
 ### 5.6 Profiles
 

@@ -297,7 +297,7 @@ opal think config load --in backup.json
 
 | Command | Usage | Options | REST call |
 |---|---|---|---|
-| `list` | `opal think config setting list` | — | `GET /api/v1/config/setting/` plus one `GET` per key for `is_default`/`pending_restart` in human mode |
+| `list` | `opal think config setting list` | — | `GET /api/v1/config/setting/` plus one `GET` per key for the `SettingRead` record (`source`/`pending_restart`/warnings) in human mode |
 | `show` | `opal think config setting show KEY` | — | `GET /api/v1/config/setting/{key}` |
 | `set` | `opal think config setting set KEY VALUE` | `--if-match TEXT` | `PUT /api/v1/config/setting/{key}` |
 | `remove` | `opal think config setting remove KEY` | `--if-match TEXT` | `DELETE /api/v1/config/setting/{key}` (resets to the registered default) |
@@ -319,6 +319,21 @@ opal think config setting remove task.max_concurrent
 the key's current ETag first. The REST layer enforces the usual strong-ETag
 rules regardless: `428` missing, `422` malformed, `412` stale, `404`
 unknown key.
+
+The collection response is the flat kernel `OpalSettingsMap` — registered
+keys to *effective* values only. Single-key responses carry the full
+`SettingRead` record: `value` (effective), `configured_value` (persisted),
+`default`, `has_override`, `is_default`, `source`
+(`default`/`persisted`/`dotenv`/`environment`), `restart_required`,
+`pending_restart`, `updated_at`, `warnings`.
+
+Effective values may be overlaid — never persisted — by deployment
+environment variables of the form `OPAL_THINK_<SECTION>__<FIELD>` (the
+setting key uppercased, `.` → `__`, `-` → `_`), e.g.
+`OPAL_THINK_TASK__MAX_CONCURRENT` or
+`OPAL_THINK_PROVIDERS__OLLAMA__BASE_URL`. Values parse as JSON first, then
+as strings; an invalid overlay is ignored and reported as a warning on the
+setting record.
 
 ## `profile`
 

@@ -5,7 +5,9 @@ Portable settings with strong ETags. Collection GET uses the global revision ETa
 Mutations require If-Match: missing -> 428, malformed -> 422, stale -> 412. Unknown keys
 -> 404. Secret settings carry secret references,
 never raw values. The collection wire shape is the kernel ``OpalSettingsMap``: a flat
-dotted-key map with ``pending_restart_fields`` as a reserved, server-managed key.
+dotted-key map of registered keys to *effective* values (lifecycle metadata such as
+``pending_restart_fields`` is never mixed into the map); single-key reads return the
+kernel ``SettingRead`` record with configured/effective values and provenance.
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ from opal_think.deps import get_settings
 from opal_think.errors import OpalHTTPException
 from opal_think.preconditions import if_match_revision
 from opal_think.schemas import Setting, SettingUpdate
-from opal_think.settings_registry import RevisionConflict, SettingsRegistry
+from opal_think.settings_registry import RevisionConflict, SettingsRegistry, cross_validate
 
 router = APIRouter(prefix="/api/v1/config/setting", tags=["settings"])
 
@@ -30,18 +32,22 @@ def _setting_payload(item: dict[str, Any]) -> Setting:
     return Setting(
         key=item["key"],
         value=item["value"],
+        configured_value=item["configured_value"],
         default=item["default"],
+        has_override=item["has_override"],
         is_default=item["is_default"],
+        source=item["source"],
+        restart_required=item["restart_required"],
         pending_restart=item["pending_restart"],
+        updated_at=item["updated_at"],
+        warnings=item["warnings"],
     )
 
 
 def _map_payload(registry: SettingsRegistry) -> tuple[dict[str, Any], str]:
-    """Kernel ``OpalSettingsMap``: flat ``key -> value`` plus the reserved
-    ``pending_restart_fields`` key naming settings that need a restart."""
-    items, revision, pending_restart = registry.snapshot()
+    """Kernel ``OpalSettingsMap``: flat ``key -> effective value`` map."""
+    items, revision, _pending_restart = registry.snapshot()
     settings_map = {item["key"]: item["value"] for item in items}
-    settings_map["pending_restart_fields"] = pending_restart
     return settings_map, f'"s{revision}"'
 
 
@@ -81,6 +87,10 @@ def set_setting(
     _get_or_404(registry, key)
     expected = if_match_revision(request, "k")
     if (reason := registry.validate_value(key, body.value)) is not None:
+        raise OpalHTTPException(422, "invalid_settings", f"invalid value for {key}: {reason}")
+    candidate_overrides = {k: v for k, (v, _rev) in registry.store.all_overrides().items()}
+    candidate_overrides[key] = body.value
+    if (reason := cross_validate(candidate_overrides)) is not None:
         raise OpalHTTPException(422, "invalid_settings", f"invalid value for {key}: {reason}")
     try:
         registry.store.set_many_checked({key: body.value}, key=key, expect_key=expected)

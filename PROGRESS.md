@@ -3,6 +3,37 @@
 Evidence log per the remediation pack's reporting standard. Counts are actual;
 unavailable figures are marked NOT RUN/UNKNOWN.
 
+## Configuration architecture standardization — 2026-12-08
+
+Kernel-`SettingRead` conformance and environment/dotenv overlays on portable
+settings; Pydantic bootstrap schema.
+
+- `config.py` rewritten: `ThinkConfig`/`ServerConfig`/`AuthConfig` are now
+  Pydantic models (`extra="forbid"`, port range 1–65535, non-loopback→auth
+  policy as a model validator). Missing / unreadable / malformed / non-mapping
+  YAML and invalid `OPAL_THINK_*` values raise `ConfigError`; unknown YAML keys
+  are rejected. `cfg.host|port` → `cfg.server.host|port` (`__main__.py`,
+  `lifecycle.py` updated).
+- New `settings_overlay.py`: `OPAL_THINK_<KEY>` overlays (`.`→`__`, `-`→`_`,
+  JSON-then-string values), `environment > dotenv > persisted > default`
+  precedence, `OPAL_DOTENV_FILE` attribution for `source: dotenv`, mtime-cached
+  file reads, dynamic-key materialization from overlay variables.
+- `SettingsRegistry.get` returns the kernel `SettingRead` record: `value`
+  (effective), `configured_value`, `default`, `has_override`, `is_default`,
+  `source`, `restart_required`, `pending_restart`, `updated_at`, `warnings`.
+  Masked-persisted and invalid overlays produce structured warnings (also on
+  live `config validate` and in the startup log). Overlays are never persisted.
+- `OpalSettingsMap` no longer carries `pending_restart_fields` (kernel: never
+  mixed into the map); SPA and `config setting list` use per-key
+  `pending_restart` instead.
+- Cross-field validation (`task.default_*` ≤ `task.*_limit*`) enforced on
+  setting PUT and snapshot load/validate.
+- Verification: `ruff check .` clean; `pytest -q` (browser + integration
+  excluded) **393 passed, 1 skipped** (baseline before change: 361 + 1 skip;
+  32 new tests added). Module coverage on config-focused subset: `config.py`
+  98%, `settings_overlay.py` 96%, `routers/settings.py` 97%, `routers/config.py`
+  83%.
+
 ## Full regression and coverage — 2026-11-30
 
 Base: `78b27de` on `main`. Verification ran locally on Linux with Python

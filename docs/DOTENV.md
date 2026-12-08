@@ -49,6 +49,18 @@ opal-think-svc --no-env-file
 `--env-file` and `--no-env-file` are mutually exclusive. An explicitly named
 missing or unreadable file is an error and is never created implicitly.
 
+## Settings overlays
+
+Dotenv entries participate not only in bootstrap configuration but also in
+the portable-settings overlay layer: any `OPAL_THINK_<KEY>` variable whose
+suffix decodes to a registered setting key (dots written as `__`, e.g.
+`OPAL_THINK_TASK__MAX_CONCURRENT`) overrides that setting's effective value.
+In the settings precedence chain a dotenv-sourced value sits below the real
+OS environment and above the persisted override (`environment > dotenv >
+persisted > default`); the setting record's `source` field shows which layer
+supplied the effective value. Overlays are never persisted and never appear
+in `config save` snapshots.
+
 ## OPAL-managed services
 
 Standalone service entry points own loading and initialization. Embedded

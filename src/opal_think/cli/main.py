@@ -171,17 +171,24 @@ def settings_list(ctx: typer.Context) -> None:
     if _state(ctx).json_output:
         _emit(ctx, data)
         return
-    # The collection is a flat OpalSettingsMap; per-key GETs supply default/restart flags.
-    for key in sorted(k for k in data if k != "pending_restart_fields"):
+    # The collection is a flat OpalSettingsMap; per-key GETs supply the SettingRead
+    # record (default/restart flags, provenance, overlay warnings).
+    pending: list[str] = []
+    for key in sorted(data):
         try:
             item = _call(ctx, "GET", f"/api/v1/config/setting/{key}").json()
         except typer.Exit:
             item = {"key": key, "value": data[key], "is_default": True, "pending_restart": False}
-        suffix = "  (default)" if item.get("is_default", True) else "  *"
+        if item.get("pending_restart"):
+            pending.append(key)
+        source = item.get("source", "default")
+        suffix = "  (default)" if source == "default" else f"  *({source})"
         suffix += "  [restart pending]" if item.get("pending_restart") else ""
         typer.echo(f"{key} = {json.dumps(item.get('value', data[key]))}{suffix}")
-    if data["pending_restart_fields"]:
-        typer.echo(f"pending_restart_fields: {', '.join(data['pending_restart_fields'])}", err=True)
+        for warning in item.get("warnings") or []:
+            typer.echo(f"    ! {warning['message']}", err=True)
+    if pending:
+        typer.echo(f"pending restart: {', '.join(pending)}", err=True)
 
 
 @config_setting_app.command("show")

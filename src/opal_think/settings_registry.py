@@ -24,6 +24,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from opal_think.settings_overlay import SettingOverlay, env_name, parse_value
+
 _PROVIDER_KEY = re.compile(r"^providers\.([a-z][a-z0-9_-]{0,63})\.(type|base_url|enabled|credential_ref)$")
 _PERSONA_KEY = re.compile(r"^persona\.([A-Za-z0-9][A-Za-z0-9._-]{0,199})\.(model_id|instructions|generation)$")
 _SECRET_REF = re.compile(r"^(env:[A-Za-z_][A-Za-z0-9_]{0,127}|[A-Z][A-Z0-9_]{2,127})$")
@@ -169,6 +171,24 @@ _PERSONA_FIELD_DEFS: dict[str, SettingDef] = {
 }
 
 
+_CROSS_LIMITS = (
+    ("task.default_max_steps", "task.max_steps_limit"),
+    ("task.default_timeout_seconds", "task.timeout_limit_seconds"),
+)
+
+
+def cross_validate(values: dict[str, Any]) -> str | None:
+    """Cross-field invariants over a complete override set (registered defaults
+    fill gaps): a default value may never exceed its configured limit.
+    Returns an error message or None."""
+    for default_key, limit_key in _CROSS_LIMITS:
+        default_val = values.get(default_key, FIXED_SETTINGS[default_key].default)
+        limit_val = values.get(limit_key, FIXED_SETTINGS[limit_key].default)
+        if _is_int(default_val) and _is_int(limit_val) and default_val > limit_val:
+            return f"{default_key} ({default_val}) may not exceed {limit_key} ({limit_val})"
+    return None
+
+
 def lookup(key: str) -> SettingDef | None:
     """Resolve a setting definition: fixed key, then the dynamic providers.<id>.<field>
     and persona.<id>.<field> patterns."""
@@ -274,12 +294,14 @@ class SettingsStore:
             row = conn.execute("SELECT value FROM meta WHERE name='revision'").fetchone()
             return int(row[0])
 
-    def get_override(self, key: str) -> tuple[Any, int] | None:
+    def get_override(self, key: str) -> tuple[Any, int, str] | None:
         with self._connect() as conn:
-            row = conn.execute("SELECT value, revision FROM settings WHERE key=?", (key,)).fetchone()
+            row = conn.execute(
+                "SELECT value, revision, updated_at FROM settings WHERE key=?", (key,)
+            ).fetchone()
         if row is None:
             return None
-        return json.loads(row[0]), int(row[1])
+        return json.loads(row[0]), int(row[1]), row[2]
 
     def all_overrides(self) -> dict[str, tuple[Any, int]]:
         with self._connect() as conn:
@@ -620,15 +642,28 @@ class SettingsStore:
 
 
 class SettingsRegistry:
-    """Read model over the store: merges defaults with persisted overrides."""
+    """Read model over the store: merges defaults with persisted overrides and
+    environment/dotenv overlays.
 
-    def __init__(self, store: SettingsStore) -> None:
+    ``value`` is the kernel ``SettingRead`` *effective* value — an overlay wins
+    over the persisted override, which wins over the registered default. The
+    persisted value stays visible as ``configured_value`` with ``source``
+    recording where the effective value came from; an overlay masking a
+    persisted override produces a structured warning, and an overlay whose value
+    fails validation is ignored with a warning (the configured value stands).
+    """
+
+    def __init__(self, store: SettingsStore, overlay: SettingOverlay | None = None) -> None:
         self.store = store
+        self._overlay = overlay or SettingOverlay()
+        self._running: dict[str, Any] = {}
 
     def registered_keys(self) -> list[str]:
-        """Fixed keys plus materialized dynamic provider keys, sorted."""
+        """Fixed keys plus materialized dynamic keys (persisted overrides or
+        overlay variables materialize dynamic provider/persona ids), sorted."""
         keys = set(FIXED_SETTINGS)
         keys.update(key for key in self.store.all_overrides() if lookup(key) is not None)
+        keys.update(self._overlay.overlaid_keys(lambda key: lookup(key) is not None))
         return sorted(keys)
 
     def get(self, key: str) -> dict[str, Any] | None:
@@ -637,23 +672,58 @@ class SettingsRegistry:
             return None
         override = self.store.get_override(key)
         if override is None:
-            return {
-                "key": key,
-                "value": definition.default,
-                "default": definition.default,
-                "is_default": True,
-                "pending_restart": False,
-                "revision": 0,
-            }
-        value, revision = override
+            configured, revision, updated_at = definition.default, 0, None
+        else:
+            configured, revision, updated_at = override
+        value, source = configured, "persisted" if override is not None else "default"
+        warnings: list[dict[str, str]] = []
+        if (hit := self._overlay.resolve(key)) is not None:
+            name = env_name(key)
+            candidate = parse_value(hit.raw)
+            if (reason := definition.check(candidate)) is not None:
+                warnings.append(
+                    {
+                        "code": "invalid_overlay",
+                        "path": key,
+                        "message": f"{name}={hit.raw!r} is invalid ({reason}); using the configured value",
+                    }
+                )
+            else:
+                value, source = candidate, hit.source
+                if override is not None:
+                    warnings.append(
+                        {
+                            "code": "masked_by_environment",
+                            "path": key,
+                            "message": f"effective value comes from {name}; the persisted override is masked",
+                        }
+                    )
+        if key not in self._running:
+            self._running[key] = value
         return {
             "key": key,
             "value": value,
+            "configured_value": configured,
             "default": definition.default,
-            "is_default": False,
-            "pending_restart": definition.restart_required,
+            "has_override": override is not None,
+            "is_default": source == "default",
+            "source": source,
+            "restart_required": definition.restart_required,
+            "pending_restart": definition.restart_required and self._running[key] != value,
+            "updated_at": updated_at,
+            "warnings": warnings,
             "revision": revision,
         }
+
+    def overlay_warnings(self) -> list[dict[str, str]]:
+        """All active overlay warnings across registered keys (invalid values and
+        masked persisted overrides), for startup diagnostics and validation."""
+        warnings: list[dict[str, str]] = []
+        for key in self.registered_keys():
+            item = self.get(key)
+            assert item is not None
+            warnings.extend(item["warnings"])
+        return warnings
 
     def snapshot(self) -> tuple[list[dict[str, Any]], int, list[str]]:
         items, pending_restart = [], []

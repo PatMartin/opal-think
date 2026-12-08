@@ -176,14 +176,33 @@ class Model(BaseModel):
     description: str | None
 
 
+class OpalValidationIssue(BaseModel):
+    """Kernel ``OpalValidationIssue``."""
+
+    model_config = ConfigDict(extra="allow")
+
+    code: str
+    path: str
+    message: str
+
+
 class Setting(BaseModel):
+    """Kernel ``SettingRead``: effective value, persisted configured value,
+    registered default, and provenance metadata."""
+
     model_config = ConfigDict(extra="forbid")
 
     key: str
     value: Any = None
+    configured_value: Any = None
     default: Any = None
+    has_override: bool
     is_default: bool
+    source: Literal["default", "persisted", "dotenv", "environment"]
+    restart_required: bool
     pending_restart: bool
+    updated_at: str | None = None
+    warnings: list[OpalValidationIssue] = Field(default_factory=list)
 
 
 class SettingUpdate(BaseModel):
@@ -239,16 +258,6 @@ class ServiceLogTail(BaseModel):
 SNAPSHOT_FORMAT_VERSION = "1.0.0"
 SNAPSHOT_MODULE = "opal-think"
 SNAPSHOT_RESOURCE_SECTIONS = ("profiles", "models", "engines")
-
-
-class OpalValidationIssue(BaseModel):
-    """Kernel ``OpalValidationIssue``."""
-
-    model_config = ConfigDict(extra="allow")
-
-    code: str
-    path: str
-    message: str
 
 
 class ConfigSnapshot(BaseModel):

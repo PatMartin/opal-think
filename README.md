@@ -91,6 +91,12 @@ reachable provider, task admission honestly returns 503. To run the service deta
   sanitized submitted ExecutionRequest (secret redaction, 4KB cap, `None` when
   unsafe); `TaskCreate.metadata` persisted, never model-facing; secrets are
   `env:`/`ENV_VAR` refs only.
+- **Settings provenance**: every registered portable setting may be overlaid —
+  never persisted — by `OPAL_THINK_<SECTION>__<FIELD>` env/dotenv variables
+  (e.g. `OPAL_THINK_TASK__MAX_CONCURRENT`); `SettingRead` reports the effective
+  `value`, persisted `configured_value`, `source` (`default`/`persisted`/
+  `dotenv`/`environment`) and structured `warnings` for masked or invalid
+  overlays.
 - **Retention**: startup sweep — terminal tasks older than `task.retention_days`,
   sessions idle past `session.retention_days` (cascades task history). No task DELETE.
 

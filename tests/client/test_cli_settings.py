@@ -52,7 +52,8 @@ def test_settings_list_json(api) -> None:
     assert result.exit_code == 0
     data = json.loads(result.output)
     assert data["task.max_concurrent"] == 4
-    assert data["pending_restart_fields"] == []
+    # kernel OpalSettingsMap: lifecycle metadata is never mixed into the flat map
+    assert "pending_restart_fields" not in data
 
 
 def test_settings_show(api) -> None:

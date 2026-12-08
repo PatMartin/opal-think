@@ -9,7 +9,7 @@ from pathlib import Path
 import typer
 import uvicorn
 
-from opal_think.config import dotenv_baseline, load_config
+from opal_think.config import ConfigError, dotenv_baseline, load_config
 from opal_think.dotenv import DotenvError, prepare
 
 svc_app = typer.Typer(help="Run the OPAL-THINK REST service.", pretty_exceptions_enable=False)
@@ -24,18 +24,19 @@ def run(
     no_env_file: bool = typer.Option(False, "--no-env-file", help="Disable dotenv loading and .env initialization"),
 ) -> None:
     try:
-        prepare(env_file=env_file, no_env_file=no_env_file, baseline=dotenv_baseline(config))
-    except DotenvError as exc:
+        baseline = dotenv_baseline(config)
+        prepare(env_file=env_file, no_env_file=no_env_file, baseline=baseline)
+        cfg = load_config(config)
+    except (DotenvError, ConfigError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(2) from exc
-    cfg = load_config(config)
     if host:
-        cfg.host = host
+        cfg.server.host = host
     if port:
-        cfg.port = port
+        cfg.server.port = port
     try:
         cfg.validate()
-    except ValueError as exc:
+    except ConfigError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(2) from exc
 
@@ -57,7 +58,7 @@ def run(
     pid_file.parent.mkdir(parents=True, exist_ok=True)
     pid_file.write_text(str(os.getpid()), encoding="utf-8")
     try:
-        uvicorn.run(create_app(cfg), host=cfg.host, port=cfg.port)
+        uvicorn.run(create_app(cfg), host=cfg.server.host, port=cfg.server.port)
     finally:
         pid_file.unlink(missing_ok=True)
 

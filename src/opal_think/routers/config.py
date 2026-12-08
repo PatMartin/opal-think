@@ -35,7 +35,7 @@ from opal_think.schemas import (
     ConfigValidation,
     OpalValidationIssue,
 )
-from opal_think.settings_registry import RevisionConflict, SettingsRegistry
+from opal_think.settings_registry import RevisionConflict, SettingsRegistry, cross_validate
 
 router = APIRouter(prefix="/api/v1/config", tags=["config"])
 
@@ -146,6 +146,8 @@ def _validate_snapshot(
         elif (reason := registry.validate_value(key, value)) is not None:
             code = "unknown_setting" if reason == "unknown setting key" else "invalid_value"
             errors.append(_issue(code, f"settings.{key}", f"{reason}"))
+    if (reason := cross_validate(settings)) is not None:
+        errors.append(_issue("cross_field", "settings", reason))
     profiles = resources.get("profiles", [])
     parsed: dict[str, Any] = {"settings": settings, "profiles": []}
     for section in ("profiles", "models", "engines"):
@@ -293,10 +295,18 @@ def config_validate(
         raise OpalHTTPException(
             422, "invalid_snapshot", "explicit null snapshot is invalid; omit the field to validate the live configuration"
         )
+    live = body is None or body.snapshot is None
     candidate = (
         body.snapshot
         if body and body.snapshot is not None
         else _build_snapshot(registry).model_dump(mode="json")
     )
     errors, warnings, _ = _validate_snapshot(candidate, registry)
+    if live:
+        # The live validation also reports active environment/dotenv overlays:
+        # invalid overlay values and persisted overrides masked by the environment.
+        warnings = warnings + [
+            OpalValidationIssue(code=w["code"], path=w["path"], message=w["message"])
+            for w in registry.overlay_warnings()
+        ]
     return ConfigValidation(valid=not errors, errors=errors, warnings=warnings)

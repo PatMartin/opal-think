@@ -101,6 +101,8 @@ def create_app(config: ThinkConfig | None = None) -> FastAPI:
     app.state.config = config
     app.state.runtime = RuntimeState()
     app.state.settings = SettingsRegistry(SettingsStore(config.db_path))
+    for warning in app.state.settings.overlay_warnings():
+        logger.warning("setting overlay: %s", warning["message"])
     app.state.store = ThinkStore(config.db_path)
     app.state.providers = ProviderRegistry(app.state.settings)
     app.state.event_client = None  # test/eval override; production builds from settings

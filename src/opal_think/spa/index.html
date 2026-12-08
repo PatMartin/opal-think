@@ -181,8 +181,10 @@ document.querySelectorAll("nav button").forEach((btn) => btn.addEventListener("c
 async function renderSettings(data) {
   const tbody = $("#settings-table tbody");
   tbody.innerHTML = "";
-  // GET /config/setting/ is a flat OpalSettingsMap; per-key GETs supply default/restart flags.
-  const keys = Object.keys(data).filter((k) => k !== "pending_restart_fields").sort();
+  // GET /config/setting/ is a flat OpalSettingsMap; per-key GETs supply the
+  // SettingRead record (default/restart flags, provenance, warnings).
+  const keys = Object.keys(data).sort();
+  const pending = [];
   for (const key of keys) {
     let item;
     try {
@@ -190,6 +192,7 @@ async function renderSettings(data) {
     } catch (_) {
       item = { key, value: data[key], default: null, is_default: true, pending_restart: false };
     }
+    if (item.pending_restart) pending.push(key);
     const valueCell = td(el("span", { text: JSON.stringify(item.value) }), " ",
       item.is_default ? pill("default") : pill("set", "set"));
     if (item.pending_restart) valueCell.append(" ", pill("restart pending"));
@@ -205,8 +208,8 @@ async function renderSettings(data) {
     actions.append(edit, reset);
     tbody.appendChild(tr);
   }
-  $("#settings-pending").textContent = data.pending_restart_fields.length
-    ? `Restart pending for: ${data.pending_restart_fields.join(", ")}` : "";
+  $("#settings-pending").textContent = pending.length
+    ? `Restart pending for: ${pending.join(", ")}` : "";
 }
 
 async function loadSettings() {
